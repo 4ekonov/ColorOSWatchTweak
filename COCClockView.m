@@ -238,6 +238,7 @@ static const COCRing *COCRingsFor(unichar ch, int *count) {
 
 #define COC_MAXW 12
 #define COC_TYPES 11   // число типов виджетов
+#define COC_CELLS 8    // ячеек для виджетов (вариант 3: 4×2, вариант 1: 6 в колонке)
 
 static inline CGFloat COCBlockW(NSUInteger m) { return (m - 1) * COC_PITCH + COC_BW; }
 static inline CGFloat COCBlockH(NSUInteger n) { return n * COC_CH + (n - 1) * COC_LINEGAP; }
@@ -294,12 +295,15 @@ typedef struct {
     CGSize weather;      // погода справа в строке даты (вариант 3)
     CGSize dateS;        // малая дата справа (три строки)
     int lng[COC_MAXW];   // 1 — виджет «длинный» (2 клетки в ширину); в варианте 2 игнорируется
+    int slot[COC_MAXW];  // номер ячейки виджета (вариант 3: ряд*4+колонка, вариант 1: ряд); в варианте 2 игнорируется
 } COCLayoutIn;
 
 typedef struct {
     CGRect hours, mins;          // рамки видов цифр (с полями)
     CGRect date, weather, dateS; // подписи
     CGRect card[COC_MAXW];       // квадраты виджетов
+    CGRect cell[COC_CELLS];      // рамки ячеек (варианты 1 и 3) — куда виджет можно поставить
+    int ncell;
     CGFloat sq;                  // сторона квадрата
     CGFloat bottom;              // нижняя граница всего блока
 } COCLayoutOut;
@@ -321,17 +325,10 @@ static int COCGridPlace(const int *span, int n, int cols, int *col, int *row) {
     return n ? r + 1 : 0;
 }
 
-// Помещаются ли первые n виджетов: вариант 1 — колонка до 6, вариант 2 — до 5 квадратов,
-// вариант 3 — две строки по 4 клетки.
-static int COCFitsN(int style, const int *lng, int n) {
-    if (n <= 0) return 1;
-    if (n > COC_MAXW) return 0;
-    if (style == 2) return n <= 5;
-    if (style == 1) return n <= 6;
-    int span[COC_MAXW], col[COC_MAXW], row[COC_MAXW];
-    for (int i = 0; i < n; i++) span[i] = COCSpanOf(3, lng[i]);
-    return COCGridPlace(span, n, 4, col, row) <= 2;
-}
+// Сетка ячеек: вариант 3 — 4 колонки × 2 ряда, вариант 1 — одна колонка из 6 рядов.
+// Для занятости ячеек длинный виджет в варианте 1 считается одной ячейкой (он лишь шире).
+static inline int COCSlotCols(int style) { return style == 3 ? 4 : 1; }
+static inline int COCSlotRows(int style) { return style == 3 ? 2 : (style == 1 ? 6 : 5); }
 
 static void COCLayoutExpanded(const COCLayoutIn *in, COCLayoutOut *o) {
     CGRect R = in->R;
@@ -372,7 +369,7 @@ static void COCLayoutExpanded(const COCLayoutIn *in, COCLayoutOut *o) {
     o->mins = COCPairFrame(o->mins);
 
     int nn = in->n < COC_MAXW ? in->n : COC_MAXW;
-    int span[COC_MAXW], gc[COC_MAXW], gr[COC_MAXW];
+    int span[COC_MAXW];
     for (int i = 0; i < nn; i++) span[i] = COCSpanOf(in->style, in->lng[i]);
 
     if (in->style == 3) {
@@ -381,16 +378,21 @@ static void COCLayoutExpanded(const COCLayoutIn *in, COCLayoutOut *o) {
         if (4 * sq + 3 * 8 > u) sq = (u - 24) / 4;
         CGFloat g = MAX(8, MIN((u - 4 * sq) / 3, 0.06 * u));
         o->sq = sq;
-        COCGridPlace(span, nn, 4, gc, gr);
         CGFloat y0 = CGRectGetMaxY(dr) + u * 0.07;
         CGFloat bottom = MAX(CGRectGetMaxY(dr), CGRectGetMaxY(o->date));
+        o->ncell = 8;
+        for (int c = 0; c < 8; c++)
+            o->cell[c] = CGRectMake(R.origin.x + (c % 4) * (sq + g), y0 + (c / 4) * (sq + g), sq, sq);
         for (int i = 0; i < nn; i++) {
+            int sl = in->slot[i];
+            if (sl < 0 || sl > 7) sl = i < 8 ? i : 7;
             CGFloat w = span[i] * sq + (span[i] - 1) * g;
-            CGFloat x = R.origin.x + gc[i] * (sq + g);
-            CGFloat y = y0 + gr[i] * (sq + g);
+            CGFloat x = R.origin.x + (sl % 4) * (sq + g);
+            CGFloat y = y0 + (sl / 4) * (sq + g);
             o->card[i] = CGRectMake(x, y, w, sq);
             bottom = MAX(bottom, y + sq);
         }
+        for (int c = 0; c < 8; c++) bottom = MAX(bottom, CGRectGetMaxY(o->cell[c]));
         o->bottom = bottom;
         return;
     }
@@ -407,10 +409,18 @@ static void COCLayoutExpanded(const COCLayoutIn *in, COCLayoutOut *o) {
             CGFloat avail = CGRectGetMaxX(R) - (CGRectGetMaxX(dr) + 12);
             if (w > avail) w = MAX(sq, avail);
         }
+        int row = i;
+        if (in->style == 1) { row = in->slot[i]; if (row < 0 || row > 5) row = i < 6 ? i : 5; }
         CGFloat x = CGRectGetMaxX(R) - w;
-        CGFloat y = R.origin.y + i * (sq + colGap);
+        CGFloat y = R.origin.y + row * (sq + colGap);
         o->card[i] = CGRectMake(x, y, w, sq);
         bottom = MAX(bottom, y + sq);
+    }
+    if (in->style == 1) {
+        o->ncell = 6;
+        for (int c = 0; c < 6; c++)
+            o->cell[c] = CGRectMake(CGRectGetMaxX(R) - sq, R.origin.y + c * (sq + colGap), sq, sq);
+        bottom = MAX(bottom, CGRectGetMaxY(o->cell[5]));
     }
     o->bottom = bottom;
 }
@@ -435,18 +445,26 @@ static void COCLayoutCollapsed(const COCLayoutIn *in, COCLayoutOut *o, CGFloat s
 
     if (in->style != 2) {
         // Варианты 1 и 3: та же сетка 4 колонки, малые и длинные виджеты, при нехватке — вторая строка
-        int span[COC_MAXW], gc[COC_MAXW], gr[COC_MAXW];
-        for (int i = 0; i < n; i++) span[i] = COCSpanOf(in->style, in->lng[i]);
+        // Порядок — по номеру ячейки (пустые ячейки сжимаются), укладка слева направо
+        int ord[COC_MAXW], span[COC_MAXW], gc[COC_MAXW], gr[COC_MAXW];
+        for (int i = 0; i < n; i++) ord[i] = i;
+        for (int a = 1; a < n; a++) {
+            int v = ord[a], b = a - 1;
+            while (b >= 0 && in->slot[ord[b]] > in->slot[v]) { ord[b + 1] = ord[b]; b--; }
+            ord[b + 1] = v;
+        }
+        for (int k = 0; k < n; k++) span[k] = COCSpanOf(in->style, in->lng[ord[k]]);
         if (4 * sq + 3 * 8 > u) sq = (u - 24) / 4;
         CGFloat g = MAX(8, MIN(16, (u - 4 * sq) / 3));
         o->sq = sq;
         COCGridPlace(span, n, 4, gc, gr);
         CGFloat y0 = CGRectGetMaxY(dr) + 20;
         CGFloat bottom = MAX(CGRectGetMaxY(dr), CGRectGetMaxY(o->dateS));
-        for (int i = 0; i < n; i++) {
-            CGFloat w = span[i] * sq + (span[i] - 1) * g;
-            CGFloat y = y0 + gr[i] * (sq + g);
-            o->card[i] = CGRectMake(R.origin.x + gc[i] * (sq + g), y, w, sq);
+        for (int k = 0; k < n; k++) {
+            int i = ord[k];
+            CGFloat w = span[k] * sq + (span[k] - 1) * g;
+            CGFloat y = y0 + gr[k] * (sq + g);
+            o->card[i] = CGRectMake(R.origin.x + gc[k] * (sq + g), y, w, sq);
             bottom = MAX(bottom, y + sq);
         }
         o->bottom = bottom;
@@ -1170,7 +1188,7 @@ static void COCCollectCells(UIView *v, int depth, int *budget, UIView *skip,
 @interface COCClockView (Gesture) <UIGestureRecognizerDelegate>
 @end
 
-#pragma mark - Редактор размера и положения (долгое нажатие на экране блокировки)
+#pragma mark - Редактор размера и положения (двойной тап по часам на экране блокировки)
 
 @interface COCClockView (Editor)
 - (CGRect)editorFrame;              // рамка цифр в развёрнутом виде
@@ -1189,6 +1207,11 @@ static void COCCollectCells(UIView *v, int depth, int *budget, UIView *skip,
 - (NSArray<NSNumber *> *)editorMissingTypes;
 - (void)editorAddType:(NSInteger)t;
 - (BOOL)editorHasRoom;
+- (BOOL)editorSlotMode;
+- (NSArray<NSValue *> *)editorSlotFrames;
+- (void)editorBeginDragCardAtIndex:(NSInteger)i;
+- (void)editorDragTranslation:(CGPoint)tr;
+- (void)editorEndDrag;
 - (BOOL)editorCanResize;
 - (BOOL)editorIsLongAtIndex:(NSInteger)i;
 - (BOOL)editorSetLong:(BOOL)lg atIndex:(NSInteger)i;
@@ -1228,7 +1251,10 @@ static NSString *COCWidgetName(NSInteger t) {
     NSMutableArray<UIView *> *_outlines;
     NSMutableArray<UIButton *> *_badges;
     NSMutableArray<UIView *> *_grips;      // ручки размера на виджетах (малый ↔ длинный)
+    NSMutableArray<UIView *> *_slotViews;  // пунктирные рамки ячеек, куда можно поставить виджет
     NSInteger _resizeIdx;
+    NSInteger _dragCard;                   // какой виджет перетаскивают (режим 3 в варианте с ячейками)
+    BOOL _dragSlots;
     BOOL _resizeStartLong;
     UIPanGestureRecognizer *_pan;
     int _mode;                  // 0 — нет, 1 — перенос часов, 2 — размер часов, 3 — перенос виджетов, 4 — размер виджета
@@ -1258,6 +1284,7 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
         _outlines = [NSMutableArray array];
         _badges = [NSMutableArray array];
         _grips = [NSMutableArray array];
+        _slotViews = [NSMutableArray array];
         self.backgroundColor = [UIColor colorWithWhite:0 alpha:0.30];
         self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 
@@ -1303,14 +1330,14 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
         [self addSubview:_panel];
 
         _title = [[UILabel alloc] init];
-        _title.text = @"Экран блокировки · v0.11";
+        _title.text = @"Экран блокировки · v0.12";
         _title.textColor = [UIColor whiteColor];
         _title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
         [_title sizeToFit];
         [self addSubview:_title];
 
         _hint = [[UILabel alloc] init];
-        _hint.text = @"Тяни часы и блок виджетов · уголок часов — размер · значок ↔ на виджете — малый/длинный";
+        _hint.text = @"Тяни часы и виджеты (по ячейкам) · уголок часов — размер · ↔ на виджете — малый/длинный";
         _hint.textColor = [UIColor colorWithWhite:1 alpha:0.85];
         _hint.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
         _hint.textAlignment = NSTextAlignmentCenter;
@@ -1373,6 +1400,19 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     CGRect f = CGRectInset([c editorFrame], -12, -12);
     _frameV.frame = f;
     _gripV.frame = CGRectMake(CGRectGetMaxX(f) - 36, CGRectGetMaxY(f) - 36, 40, 40);
+
+    NSArray<NSValue *> *slots = [c editorSlotFrames];
+    while (_slotViews.count < slots.count) {
+        UIView *v = [[UIView alloc] init];
+        v.userInteractionEnabled = NO;
+        v.layer.borderWidth = 1;
+        v.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.30].CGColor;
+        v.layer.cornerRadius = 18;
+        [self insertSubview:v aboveSubview:_frameV];
+        [_slotViews addObject:v];
+    }
+    while (_slotViews.count > slots.count) { [_slotViews.lastObject removeFromSuperview]; [_slotViews removeLastObject]; }
+    for (NSUInteger k = 0; k < slots.count; k++) _slotViews[k].frame = slots[k].CGRectValue;
 
     NSInteger n = [c editorCardCount];
     while ((NSInteger)_outlines.count < n) {
@@ -1496,6 +1536,8 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     for (NSInteger i = [c editorCardCount] - 1; i >= 0; i--) {
         if (CGRectContainsPoint(CGRectInset([c editorCardFrameAtIndex:i], -6, -6), s)) {
             _mode = 3;
+            _dragCard = i;
+            _dragSlots = [c editorSlotMode];
             return YES;
         }
     }
@@ -1517,6 +1559,8 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
         case UIGestureRecognizerStateBegan:
             if (_mode == 4) {
                 // ничего не запоминаем: состояние берём из _resizeStartLong
+            } else if (_mode == 3 && _dragSlots) {
+                [c editorBeginDragCardAtIndex:_dragCard];
             } else if (_mode == 3) {
                 [c editorSnapshotWidgets];
             } else {
@@ -1528,6 +1572,7 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
             if (_mode == 1) [c editorMoveBy:t];
             else if (_mode == 2) [c editorResizeCorner:CGPointMake(_startCorner.x + t.x, _startCorner.y + t.y)
                                             lockRatio:_keepRatio];
+            else if (_mode == 3 && _dragSlots) [c editorDragTranslation:t];
             else if (_mode == 3) [c editorMoveWidgetsBy:t];
             else if (_mode == 4) {
                 // Два положения: вправо — длинный, влево — малый (с небольшим запасом против дрожания)
@@ -1538,7 +1583,9 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
             [self refresh];
             break;
         default:
+            if (_mode == 3 && _dragSlots) [c editorEndDrag];
             _mode = 0;
+            [self refresh];
             break;
     }
 }
@@ -1577,7 +1624,12 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     NSMutableSet<NSNumber *> *_wLong;        // типы виджетов в длинном виде
     NSSet<NSNumber *> *_sessLong;
     BOOL _animLayout;
+    BOOL _land, _landHide;                   // горизонтальная ориентация / настройка «скрывать часы в ней»
     NSInteger _wShown;                       // сколько виджетов из списка помещается в текущем варианте
+    NSMutableDictionary<NSNumber *, NSNumber *> *_wSlots;   // тип виджета -> номер ячейки (варианты 1 и 3)
+    NSDictionary<NSNumber *, NSNumber *> *_sessSlots;
+    NSInteger _dragIdx;                      // какой виджет сейчас несут пальцем (-1 — никакой)
+    CGPoint _dragStart, _dragOrigin;
     BOOL _cEnabled, _cForce, _debug;
     CGFloat _cSpeed, _cDist;
 
@@ -1597,7 +1649,7 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     // Редактор размера и положения
     BOOL _editing;
     COCEditorView *_editor;
-    UILongPressGestureRecognizer *_lp;
+    UITapGestureRecognizer *_lp;          // двойной тап по часам — открыть редактор
     CGFloat _sess[5];        // size, width, height, offsetX, offsetY на момент входа в редактор
     CGFloat _snap[5];        // то же перед текущим жестом
     CGRect _snapFrame;
@@ -1621,6 +1673,7 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     if ((self = [super initWithFrame:frame])) {
         self.backgroundColor = [UIColor clearColor];
         _cards = [NSMutableArray array];
+        _dragIdx = -1;
         _cells = [NSMutableArray array];
         _fmt = [[NSDateFormatter alloc] init];
         _fmt.locale = [NSLocale currentLocale];
@@ -1722,7 +1775,7 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     _pB = COCF(@"padBottom", 0);
     _pR = COCF(@"padRight", 24);
 
-    // Размер и положение задаются на экране блокировки (долгое нажатие); во время правки не трогаем
+    // Размер и положение задаются на экране блокировки (двойной тап по часам); во время правки не трогаем
     if (!_editing) {
         _size = COCF(@"size", 100);
         _w    = COCF(@"width", 100);
@@ -1750,6 +1803,7 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     _cDist    = MAX(40, MIN(600, COCF(@"collapseDistance", 140)));
     _cForce   = COCB(@"collapseForce", NO);
     _debug    = COCB(@"debugOverlay", NO);
+    _landHide = COCB(@"landscapeHide", NO);
 
     if (_style < 1 || _style > 3) _style = 1;
 
@@ -1789,6 +1843,16 @@ static id COCCopyPref(NSString *key) {
     }
     _wList = out;
 
+    NSDictionary *sd = COCCopyPref(_style == 3 ? @"widgetSlots3" : @"widgetSlots1");
+    _wSlots = [NSMutableDictionary dictionary];
+    if ([sd isKindOfClass:[NSDictionary class]]) {
+        for (id k in sd) {
+            id v = sd[k];
+            if ([k isKindOfClass:[NSString class]] && [v isKindOfClass:[NSNumber class]])
+                _wSlots[@([k integerValue])] = @([v integerValue]);
+        }
+    }
+
     NSArray *lg = COCCopyPref(@"widgetLong");
     _wLong = [NSMutableSet set];
     if ([lg isKindOfClass:[NSArray class]]) {
@@ -1802,23 +1866,113 @@ static id COCCopyPref(NSString *key) {
     }
 }
 
+// ---- Ячейки виджетов ------------------------------------------------------------------
+
+static BOOL COCSlotOK(const int *occ, int cell, int span, int cols, int rows) {
+    if (cell < 0 || cell >= cols * rows) return NO;
+    if (cell % cols + span > cols) return NO;
+    for (int k = 0; k < span; k++) if (occ[cell + k] != -1) return NO;
+    return YES;
+}
+
+static int COCSlotFirstFree(const int *occ, int span, int cols, int rows) {
+    for (int c = 0; c < cols * rows; c++) if (COCSlotOK(occ, c, span, cols, rows)) return c;
+    return -1;
+}
+
+- (int)spanOfType:(NSNumber *)t {
+    int sp = COCSpanOf((int)_style, [_wLong containsObject:t] ? 1 : 0);
+    return MIN(sp, COCSlotCols((int)_style));
+}
+
+// Раздаёт виджетам ячейки: сохранённые места сохраняются, новые встают в первую свободную.
+// Кто не поместился — не показывается (остаётся в списке). Возвращает видимые типы в порядке списка.
+- (NSArray<NSNumber *> *)assignSlots {
+    NSMutableArray<NSNumber *> *vis = [NSMutableArray array];
+    if (_style == 2) {
+        _wSlots = [NSMutableDictionary dictionary];
+        for (NSNumber *t in _wList) { if (vis.count >= 5) break; [vis addObject:t]; }
+        return vis;
+    }
+    int cols = COCSlotCols((int)_style), rows = COCSlotRows((int)_style);
+    int occ[COC_CELLS];
+    for (int i = 0; i < COC_CELLS; i++) occ[i] = -1;
+    NSMutableDictionary<NSNumber *, NSNumber *> *ns = [NSMutableDictionary dictionary];
+    for (NSNumber *t in _wList) {
+        NSNumber *sl = _wSlots[t];
+        int sp = [self spanOfType:t];
+        if (!sl || !COCSlotOK(occ, sl.intValue, sp, cols, rows)) continue;
+        for (int k = 0; k < sp; k++) occ[sl.intValue + k] = t.intValue;
+        ns[t] = sl;
+    }
+    for (NSNumber *t in _wList) {
+        if (ns[t]) continue;
+        int sp = [self spanOfType:t];
+        int c = COCSlotFirstFree(occ, sp, cols, rows);
+        if (c < 0) continue;
+        for (int k = 0; k < sp; k++) occ[c + k] = t.intValue;
+        ns[t] = @(c);
+    }
+    _wSlots = ns;
+    for (NSNumber *t in _wList) if (ns[t]) [vis addObject:t];
+    return vis;
+}
+
+- (void)fillOcc:(int *)occ except:(NSNumber *)ex {
+    for (int i = 0; i < COC_CELLS; i++) occ[i] = -1;
+    for (NSNumber *k in _wSlots) {
+        if ([k isEqual:ex]) continue;
+        int sp = [self spanOfType:k], c = _wSlots[k].intValue;
+        for (int j = 0; j < sp && c + j < COC_CELLS; j++) occ[c + j] = k.intValue;
+    }
+}
+
+// Ставит виджет в ячейку; занятое вытесняется (на старое место виджета или в первое свободное).
+// NO — если вытесненным некуда деться, тогда ничего не меняется.
+- (BOOL)slotPlaceType:(NSNumber *)t atCell:(int)cell {
+    if (_style == 2) return NO;
+    int cols = COCSlotCols((int)_style), rows = COCSlotRows((int)_style);
+    int span = [self spanOfType:t];
+    int col = cell % cols;
+    if (col + span > cols) col = cols - span;
+    if (col < 0) col = 0;
+    int row = MAX(0, MIN(rows - 1, cell / cols));
+    int nc = row * cols + col;
+    int old = _wSlots[t] ? _wSlots[t].intValue : -1;
+
+    int occ[COC_CELLS];
+    [self fillOcc:occ except:t];
+    NSMutableArray<NSNumber *> *disp = [NSMutableArray array];
+    for (int j = 0; j < span; j++) {
+        int o = occ[nc + j];
+        if (o >= 0 && ![disp containsObject:@(o)]) [disp addObject:@(o)];
+    }
+    NSMutableDictionary *ns = [_wSlots mutableCopy];
+    if (disp.count) {
+        for (int c = 0; c < COC_CELLS; c++) if (occ[c] >= 0 && [disp containsObject:@(occ[c])]) occ[c] = -1;
+        for (int j = 0; j < span; j++) occ[nc + j] = t.intValue;
+        for (NSNumber *d in disp) {
+            int sp = [self spanOfType:d];
+            int target = (old >= 0 && COCSlotOK(occ, old, sp, cols, rows)) ? old : COCSlotFirstFree(occ, sp, cols, rows);
+            if (target < 0) return NO;
+            for (int k = 0; k < sp; k++) occ[target + k] = d.intValue;
+            ns[d] = @(target);
+        }
+    }
+    ns[t] = @(nc);
+    _wSlots = ns;
+    return YES;
+}
+
 - (void)rebuildCards {
     for (COCWidgetCard *c in _cards) [c removeFromSuperview];
     [_cards removeAllObjects];
     _wShown = 0;
+    _dragIdx = -1;
     if (_wEnPref || _editing) {
-        // Берём из списка столько виджетов, сколько помещается в выбранном варианте
-        int lng[COC_MAXW];
-        NSInteger cnt = 0;
-        for (NSNumber *t in _wList) {
-            if (cnt >= COC_MAXW) break;
-            lng[cnt] = [_wLong containsObject:t] ? 1 : 0;
-            if (!COCFitsN((int)_style, lng, (int)cnt + 1)) break;
-            cnt++;
-        }
-        _wShown = cnt;
-        for (NSInteger ci = 0; ci < cnt; ci++) {
-            NSNumber *t = _wList[ci];
+        NSArray<NSNumber *> *vis = [self assignSlots];     // в выбранном варианте показываем только то, что помещается
+        _wShown = (NSInteger)vis.count;
+        for (NSNumber *t in vis) {
             COCWidgetCard *card = [[COCWidgetCard alloc] initWithFrame:CGRectMake(0, 0, 60, 60)];
             card.tag = t.integerValue;
             card.fillAlpha = _wOp / 100.0 * 0.5;
@@ -2080,6 +2234,23 @@ static id COCCopyPref(NSString *key) {
 
 // Считает обе раскладки (развёрнутую и свёрнутую) по текущим настройкам и размерам подписей.
 - (void)rebuildLayout {
+    CGSize bs = self.bounds.size;
+    _land = bs.width > bs.height + 1;
+    if (_land) {
+        // Горизонтально: только маленькие часы в том же стиле, по центру сверху; без виджетов и даты
+        if (_editing) [self endEditingSave:NO];
+        CGFloat cw = MAX(120, MIN(bs.height * 0.5, 210));
+        CGFloat top = MAX(self.safeAreaInsets.top, 12) + 10;
+        COCLayoutIn li;
+        memset(&li, 0, sizeof(li));
+        li.R = CGRectMake((bs.width - cw) / 2, top, cw / 0.34, 40);
+        li.k = 1; li.smallK = 1; li.style = 1; li.n = 0;
+        COCLayoutOut lo;
+        COCLayoutCollapsed(&li, &lo, 0);
+        _E = lo; _C = lo;
+        _hasLayout = YES;
+        return;
+    }
     CGRect R = UIEdgeInsetsInsetRect(self.bounds, UIEdgeInsetsMake(_pT, _pL, _pB, _pR));
     R = CGRectOffset(R, _ox, _oy);
     CGFloat u = R.size.width;
@@ -2096,7 +2267,11 @@ static id COCCopyPref(NSString *key) {
     in.smallK = 1.0;   // малые часы масштабируются вместе с размером, который задан в редакторе
     in.style = (int)_style;
     in.n = (int)MIN(_cards.count, (NSUInteger)COC_MAXW);
-    for (int i = 0; i < in.n; i++) in.lng[i] = [_wLong containsObject:@(_cards[i].tag)] ? 1 : 0;
+    for (int i = 0; i < in.n; i++) {
+        NSNumber *tt = @(_cards[i].tag);
+        in.lng[i] = [_wLong containsObject:tt] ? 1 : 0;
+        in.slot[i] = _wSlots[tt] ? _wSlots[tt].intValue : i;
+    }
 
     if (_style == 3) {
         in.date = [_dateL sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
@@ -2135,15 +2310,30 @@ static id COCCopyPref(NSString *key) {
     _dateS.frame = f.dateS;
     _dateS.alpha = op * f.dateSA;
     _dateS.hidden = (_dateS.alpha < 0.01);
+    BOOL hideAll = _land && _landHide;
+    if (_land) {
+        _dateL.hidden = YES; _weatherL.hidden = YES; _dateS.hidden = YES;
+    }
+    _hoursV.hidden = hideAll;
+    _minsV.hidden = hideAll;
 
     CGFloat ws = _wScale / 100.0;
     for (NSInteger i = 0; i < n; i++) {
         COCWidgetCard *c = _cards[i];
+        c.hidden = _land;
         CGRect r = f.card[i];
         // Общий сдвиг блока виджетов; в малых часах виджеты возвращаются на стандартное место
-        r.origin.x += _wOff.x * (1 - p);
-        r.origin.y += _wOff.y * (1 - p);
-        c.frame = r;
+        if (_style == 2) {          // сдвиг блока — только в варианте 2; в остальных виджеты стоят по ячейкам
+            r.origin.x += _wOff.x * (1 - p);
+            r.origin.y += _wOff.y * (1 - p);
+        }
+        if (i == _dragIdx) {         // этот виджет несут пальцем — он следует за ним без анимации
+            r.origin = _dragOrigin;
+            [self bringSubviewToFront:c];
+            [UIView performWithoutAnimation:^{ c.frame = r; }];
+        } else {
+            c.frame = r;
+        }
         CGFloat sc = _E.sq > 0 ? r.size.height / _E.sq : 1;
         c.layer.cornerRadius = MIN(_wRad * ws * sc, r.size.width / 2.0);
     }
@@ -2157,31 +2347,14 @@ static id COCCopyPref(NSString *key) {
     if (_dbg) [self bringSubviewToFront:_dbg];
 }
 
-#pragma mark Редактор (долгое нажатие)
+#pragma mark Редактор (двойной тап)
 
 static void COCSetPrefObj(NSString *key, id v) {
     CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)v, (__bridge CFStringRef)COC_DOMAIN);
 }
 static void COCSetPref(NSString *key, double v) { COCSetPrefObj(key, @(v)); }
 
-// Отменяем уже начатые долгие нажатия системы (на iOS 16+ это вход в смену обоев)
-static void COCCancelLongPresses(UIView *v, UIGestureRecognizer *except, int depth, int *budget) {
-    if (depth > 14 || *budget <= 0) return;
-    for (UIGestureRecognizer *gr in v.gestureRecognizers) {
-        if (gr == except || ![gr isKindOfClass:[UILongPressGestureRecognizer class]] || !gr.enabled) continue;
-        if (gr.state == UIGestureRecognizerStatePossible || gr.state == UIGestureRecognizerStateBegan ||
-            gr.state == UIGestureRecognizerStateChanged) {
-            gr.enabled = NO;
-            gr.enabled = YES;
-        }
-    }
-    for (UIView *s in v.subviews) {
-        if (--(*budget) <= 0) return;
-        COCCancelLongPresses(s, except, depth + 1, budget);
-    }
-}
-
-// Долгое нажатие вешаем на окно, а не на страницу: тогда его не перехватывают другие вьюхи
+// Двойной тап вешаем на окно, а не на страницу: тогда его не перехватывают другие вьюхи
 // экрана блокировки. Срабатывает только в области самих часов (см. gestureRecognizerShouldBegin).
 - (void)installLongPressOn:(UIView *)host {
     [self attachLongPress];
@@ -2192,14 +2365,15 @@ static void COCCancelLongPresses(UIView *v, UIGestureRecognizer *except, int dep
     if (!w) return;
     if (_lp && _lp.view == w) return;
     if (_lp) [_lp.view removeGestureRecognizer:_lp];
-    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self
-                                                                                     action:@selector(handleLongPress:)];
-    lp.minimumPressDuration = 0.4;
-    lp.allowableMovement = 14;
-    lp.cancelsTouchesInView = NO;
-    lp.delegate = self;
-    [w addGestureRecognizer:lp];
-    _lp = lp;
+    UITapGestureRecognizer *tp = [[UITapGestureRecognizer alloc] initWithTarget:self
+                                                                         action:@selector(handleDoubleTap:)];
+    tp.numberOfTapsRequired = 2;
+    tp.numberOfTouchesRequired = 1;
+    tp.cancelsTouchesInView = NO;
+    tp.delaysTouchesEnded = NO;
+    tp.delegate = self;
+    [w addGestureRecognizer:tp];
+    _lp = tp;
 }
 
 // Зона нажатия: цифры и дата в том виде, в каком они сейчас на экране (развёрнутые или малые)
@@ -2212,7 +2386,7 @@ static void COCCancelLongPresses(UIView *v, UIGestureRecognizer *except, int dep
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
     if (g != _lp) return [super gestureRecognizerShouldBegin:g];
-    if (!_enabled || _editing || self.hidden || !self.window) return NO;
+    if (!_enabled || _editing || _land || self.hidden || !self.window) return NO;
     return CGRectContainsPoint([self clockTouchZone], [g locationInView:self]);
 }
 
@@ -2220,10 +2394,8 @@ static void COCCancelLongPresses(UIView *v, UIGestureRecognizer *except, int dep
     return YES;
 }
 
-- (void)handleLongPress:(UILongPressGestureRecognizer *)g {
-    if (g.state != UIGestureRecognizerStateBegan) return;
-    int budget = 2500;
-    if (self.window) COCCancelLongPresses(self.window, g, 0, &budget);
+- (void)handleDoubleTap:(UITapGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateRecognized) return;
     [self beginEditing];
 }
 
@@ -2235,6 +2407,7 @@ static void COCCancelLongPresses(UIView *v, UIGestureRecognizer *except, int dep
     _sess[0] = _size; _sess[1] = _w; _sess[2] = _h; _sess[3] = _ox; _sess[4] = _oy;
     _sessList = [_wList copy];
     _sessLong = [_wLong copy];
+    _sessSlots = [_wSlots copy];
     _sessOff = _wOff;
     [self rebuildCards];            // в редакторе виджеты видны, даже если выключены в настройках
     [self setKeepAwake:YES];
@@ -2261,6 +2434,11 @@ static void COCCancelLongPresses(UIView *v, UIGestureRecognizer *except, int dep
         COCSetPref(@"offsetY", _oy);
         COCSetPrefObj(@"widgetList", [_wList copy]);
         COCSetPrefObj(@"widgetLong", [_wLong allObjects] ?: @[]);
+        if (_style != 2) {
+            NSMutableDictionary *sd = [NSMutableDictionary dictionary];
+            for (NSNumber *k in _wSlots) sd[[k stringValue]] = _wSlots[k];
+            COCSetPrefObj(_style == 3 ? @"widgetSlots3" : @"widgetSlots1", sd);
+        }
         COCSetPrefObj(@"widgetPos", @[ @(_wOff.x), @(_wOff.y) ]);
         if (!_wEnPref && _wList.count > 0) {
             _wEnPref = YES;
@@ -2271,6 +2449,7 @@ static void COCCancelLongPresses(UIView *v, UIGestureRecognizer *except, int dep
         _size = _sess[0]; _w = _sess[1]; _h = _sess[2]; _ox = _sess[3]; _oy = _sess[4];
         _wList = [_sessList mutableCopy] ?: [NSMutableArray array];
         _wLong = [_sessLong mutableCopy] ?: [NSMutableSet set];
+        _wSlots = [_sessSlots mutableCopy] ?: [NSMutableDictionary dictionary];
         _wOff = _sessOff;
     }
     _editing = NO;
@@ -2331,6 +2510,7 @@ static void COCCancelLongPresses(UIView *v, UIGestureRecognizer *except, int dep
     _size = 100; _w = 100; _h = 100; _ox = 0; _oy = 0;
     _wList = [@[ @0, @1 ] mutableCopy];
     [_wLong removeAllObjects];
+    [_wSlots removeAllObjects];
     _wOff = CGPointZero;
     [self rebuildCards];
     [self setNeedsLayout];
@@ -2369,6 +2549,7 @@ static void COCCancelLongPresses(UIView *v, UIGestureRecognizer *except, int dep
     NSNumber *t = @(_cards[i].tag);
     [_wList removeObject:t];
     [_wLong removeObject:t];
+    [_wSlots removeObjectForKey:t];
     [self rebuildCards];
 }
 
@@ -2380,12 +2561,11 @@ static void COCCancelLongPresses(UIView *v, UIGestureRecognizer *except, int dep
 
 // Есть ли место ещё для одного малого виджета в выбранном варианте
 - (BOOL)editorHasRoom {
-    int lng[COC_MAXW];
-    NSInteger n = MIN((NSInteger)_wList.count, (NSInteger)COC_MAXW - 1);
-    if ((NSInteger)_wList.count >= COC_MAXW) return NO;
-    for (NSInteger i = 0; i < n; i++) lng[i] = [_wLong containsObject:_wList[i]] ? 1 : 0;
-    lng[n] = 0;
-    return COCFitsN((int)_style, lng, (int)n + 1) && _wShown == (NSInteger)_wList.count;
+    if ((NSInteger)_wList.count >= COC_MAXW || _wShown != (NSInteger)_wList.count) return NO;
+    if (_style == 2) return _wList.count < 5;
+    int occ[COC_CELLS];
+    [self fillOcc:occ except:nil];
+    return COCSlotFirstFree(occ, 1, COCSlotCols((int)_style), COCSlotRows((int)_style)) >= 0;
 }
 
 - (void)editorAddType:(NSInteger)t {
@@ -2403,20 +2583,7 @@ static void COCCancelLongPresses(UIView *v, UIGestureRecognizer *except, int dep
     return (i >= 0 && i < (NSInteger)_cards.count) && [_wLong containsObject:@(_cards[i].tag)];
 }
 
-// Меняет положение виджета (малый/длинный), если всё остальное по-прежнему помещается.
-// Возвращает YES, если состояние изменилось. Перестройка — с анимацией.
-- (BOOL)editorSetLong:(BOOL)lg atIndex:(NSInteger)i {
-    if (![self editorCanResize] || i < 0 || i >= (NSInteger)_cards.count) return NO;
-    NSNumber *t = @(_cards[i].tag);
-    if ([_wLong containsObject:t] == lg) return NO;
-    if (lg) [_wLong addObject:t]; else [_wLong removeObject:t];
-    int lng[COC_MAXW];
-    NSInteger n = MIN((NSInteger)_wList.count, (NSInteger)COC_MAXW);
-    for (NSInteger k = 0; k < n; k++) lng[k] = [_wLong containsObject:_wList[k]] ? 1 : 0;
-    if (!COCFitsN((int)_style, lng, (int)_wShown)) {       // не помещается — возвращаем как было
-        if (lg) [_wLong removeObject:t]; else [_wLong addObject:t];
-        return NO;
-    }
+- (void)editorAnimateRelayout {
     [UIView animateWithDuration:0.24 delay:0
                         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                      animations:^{
@@ -2426,8 +2593,92 @@ static void COCCancelLongPresses(UIView *v, UIGestureRecognizer *except, int dep
         [self->_editor refresh];
         self->_animLayout = NO;
     } completion:nil];
+}
+
+// Меняет положение виджета (малый/длинный); соседи, которым стало тесно, переезжают в свободные ячейки.
+// NO — если не получилось, тогда всё остаётся как было.
+- (BOOL)editorSetLong:(BOOL)lg atIndex:(NSInteger)i {
+    if (![self editorCanResize] || i < 0 || i >= (NSInteger)_cards.count) return NO;
+    NSNumber *t = @(_cards[i].tag);
+    if ([_wLong containsObject:t] == lg) return NO;
+    NSMutableDictionary *backup = [_wSlots mutableCopy];
+    if (lg) [_wLong addObject:t]; else [_wLong removeObject:t];
+    if (![self slotPlaceType:t atCell:_wSlots[t].intValue]) {
+        if (lg) [_wLong removeObject:t]; else [_wLong addObject:t];
+        _wSlots = backup;
+        return NO;
+    }
+    [self editorAnimateRelayout];
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     return YES;
+}
+
+#pragma mark Редактор: перетаскивание виджетов по ячейкам
+
+// Варианты 1 и 3: каждый виджет двигается отдельно и встаёт в ячейку; вариант 2 двигает блок целиком
+- (BOOL)editorSlotMode { return _style != 2; }
+
+- (NSArray<NSValue *> *)editorSlotFrames {
+    [self layoutIfNeeded];
+    NSMutableArray *a = [NSMutableArray array];
+    if (![self editorSlotMode] || !_hasLayout) return a;
+    for (int c = 0; c < _E.ncell; c++) [a addObject:[NSValue valueWithCGRect:_E.cell[c]]];
+    return a;
+}
+
+- (void)editorBeginDragCardAtIndex:(NSInteger)i {
+    if (i < 0 || i >= (NSInteger)_cards.count) return;
+    _dragIdx = i;
+    _dragStart = _cards[i].frame.origin;
+    _dragOrigin = _dragStart;
+    [self bringSubviewToFront:_cards[i]];
+    _cards[i].layer.borderWidth = 2;                 // «взятый» виджет подсвечен рамкой
+    _cards[i].layer.borderColor = [UIColor colorWithWhite:1 alpha:0.9].CGColor;
+}
+
+- (void)editorDragTranslation:(CGPoint)tr {
+    if (_dragIdx < 0 || _dragIdx >= (NSInteger)_cards.count || !_hasLayout) return;
+    COCWidgetCard *card = _cards[_dragIdx];
+    NSNumber *t = @(card.tag);
+    _dragOrigin = CGPointMake(_dragStart.x + tr.x, _dragStart.y + tr.y);
+
+    // Ближайшая ячейка к левому верхнему «квадрату» виджета (в варианте 1 — только по вертикали)
+    CGFloat sq = _E.sq;
+    CGPoint pt = CGPointMake(_dragOrigin.x + sq / 2, _dragOrigin.y + sq / 2);
+    int best = -1;
+    CGFloat bd = CGFLOAT_MAX;
+    for (int c = 0; c < _E.ncell; c++) {
+        CGPoint cc = COCCenter(_E.cell[c]);
+        CGFloat d = (_style == 1) ? fabs(pt.y - cc.y) : hypot(pt.x - cc.x, pt.y - cc.y);
+        if (d < bd) { bd = d; best = c; }
+    }
+    BOOL changed = NO;
+    if (best >= 0 && bd < sq * 1.1) {
+        NSNumber *cur = _wSlots[t];
+        int cols = COCSlotCols((int)_style), span = [self spanOfType:t];
+        int col = MIN(best % cols, cols - span);
+        int nc = (best / cols) * cols + MAX(col, 0);
+        if (!cur || cur.intValue != nc) changed = [self slotPlaceType:t atCell:best];
+    }
+    if (changed) {
+        [[[UISelectionFeedbackGenerator alloc] init] selectionChanged];
+        [self editorAnimateRelayout];
+    }
+    [self applyProgress:_prog];
+}
+
+- (void)editorEndDrag {
+    if (_dragIdx < 0) return;
+    COCWidgetCard *card = (_dragIdx < (NSInteger)_cards.count) ? _cards[_dragIdx] : nil;
+    _dragIdx = -1;
+    [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
+        card.layer.borderWidth = 0;
+        self->_animLayout = YES;
+        [self setNeedsLayout];
+        [self layoutIfNeeded];
+        [self->_editor refresh];
+        self->_animLayout = NO;
+    } completion:nil];
 }
 
 #pragma mark Редактор: экран не должен гаснуть

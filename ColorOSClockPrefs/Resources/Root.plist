@@ -8,9 +8,9 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Часы и виджеты: долгое нажатие на самих часах на экране блокировки → тяни часы и виджеты, уголок — размер часов.</string>
+			<string>Часы и виджеты: двойной тап по самим часам на экране блокировки → тяни часы и виджеты, уголок — размер часов.</string>
 			<key>label</key>
-			<string>Основное · v0.11</string>
+			<string>Основное · v0.12</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -474,7 +474,29 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Какие виджеты показывать, где они стоят и сколько их — меняется на экране блокировки: долгое нажатие на часах → «+ Виджет», красный «−» на виджете, перетаскивание; значок ↔ в углу виджета переключает «малый / длинный» (в варианте 2 виджеты всегда квадратные).</string>
+			<string>В горизонтальной ориентации показываются только маленькие часы в том же стиле (без виджетов и даты). Включи, чтобы часы не показывались совсем и остались штатные.</string>
+			<key>label</key>
+			<string>Горизонтальная ориентация</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.coloros.clocktweak/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.coloros.clocktweak</string>
+			<key>key</key>
+			<string>landscapeHide</string>
+			<key>label</key>
+			<string>Скрывать часы в горизонтальном режиме</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Какие виджеты показывать, где они стоят и сколько их — меняется на экране блокировки: двойной тап по часам → «+ Виджет», красный «−» на виджете, каждый виджет перетаскивается по ячейкам (как иконки), занятое место меняется местами; значок ↔ в углу виджета переключает «малый / длинный» (в варианте 2 виджеты всегда квадратные).</string>
 			<key>label</key>
 			<string>Виджеты</string>
 		</dict>

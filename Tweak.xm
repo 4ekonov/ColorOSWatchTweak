@@ -105,7 +105,10 @@ static void COCHideStock(NSString *className) {
     IMP orig = method_getImplementation(m);
     IMP imp = imp_implementationWithBlock(^(UIView *s) {
         ((void (*)(id, SEL))orig)(s, sel);
-        if (COCEnabled() && COCB(@"hideStock", YES)) {
+        // Горизонтально с включённым «скрывать часы» наши часы убраны — штатные оставляем
+        UIWindow *win = s.window;
+        BOOL landOff = COCB(@"landscapeHide", NO) && win && win.bounds.size.width > win.bounds.size.height + 1;
+        if (COCEnabled() && COCB(@"hideStock", YES) && !landOff) {
             s.hidden = YES;
             [COCHidden addObject:s];
         } else if ([COCHidden containsObject:s]) {
