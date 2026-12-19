@@ -19,7 +19,7 @@ TWEAK_NAME = ColorOSClock
 
 ColorOSClock_FILES = Tweak.xm COCClockView.m
 ColorOSClock_CFLAGS = -fobjc-arc -Wno-deprecated-declarations
-ColorOSClock_FRAMEWORKS = UIKit CoreText QuartzCore
+ColorOSClock_FRAMEWORKS = UIKit CoreText QuartzCore CoreVideo
 
 SUBPROJECTS += ColorOSClockPrefs
 

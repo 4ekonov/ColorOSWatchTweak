@@ -11,10 +11,13 @@
 @end
 @interface CSCombinedListViewController : UIViewController
 @end
+@interface SBUIProudLockIconView : UIView
+@end
 
 static NSHashTable *COCClocks;   // наши view часов
 static NSHashTable *COCHidden;   // скрытые штатные view часов
 static NSHashTable *COCLists;    // контроллеры списка уведомлений
+static NSHashTable *COCLocks;    // значки замка Face ID
 
 static BOOL COCEnabled(void) {
     return COCB(@"enabled", YES);
@@ -92,6 +95,50 @@ static void COCInstall(UIView *host) {
 }
 %end
 
+#pragma mark - Замок Face ID в строке состояния
+
+static BOOL COCLockBusy;
+
+// Переносим замок влево от выреза на высоту значков строки состояния.
+// Центр значков по вертикали ≈ половина верхней безопасной зоны (44 → 22, 47 → 23,5, 59 → 29,5).
+static void COCPlaceLock(UIView *lock) {
+    if (COCLockBusy || !lock.superview || !lock.window) return;
+    if (!(COCEnabled() && COCB(@"lockInStatusBar", YES))) return;
+    UIWindow *w = lock.window;
+    CGSize ws = w.bounds.size;
+    if (ws.width > ws.height) return;                 // горизонтально не трогаем
+    CGFloat top = w.safeAreaInsets.top;
+    if (top < 30) return;                             // нет выреза — оставляем как есть
+    CGPoint target = CGPointMake(ws.width * 0.13, top / 2.0);
+    CGPoint p = [lock.superview convertPoint:target fromView:w];
+    if (fabs(lock.center.x - p.x) < 0.5 && fabs(lock.center.y - p.y) < 0.5) return;
+    COCLockBusy = YES;
+    lock.center = p;
+    COCLockBusy = NO;
+    // Если родитель обрезает по своим границам — замок за пределами пропал бы
+    UIView *v = lock.superview;
+    for (int i = 0; v && v != w && i < 4; i++, v = v.superview) {
+        CGRect r = [lock.superview convertRect:lock.frame toView:v];
+        if (v.clipsToBounds && !CGRectContainsRect(v.bounds, r)) v.clipsToBounds = NO;
+    }
+}
+
+%hook SBUIProudLockIconView
+- (void)layoutSubviews {
+    %orig;
+    [COCLocks addObject:self];
+    COCPlaceLock(self);
+}
+- (void)setCenter:(CGPoint)c {
+    %orig;
+    COCPlaceLock(self);
+}
+- (void)setFrame:(CGRect)f {
+    %orig;
+    COCPlaceLock(self);
+}
+%end
+
 #pragma mark - Скрытие штатных часов
 
 // Подменяем layoutSubviews у штатных view времени/даты. Если у класса нет своего
@@ -129,6 +176,7 @@ static void COCPrefsChanged(CFNotificationCenterRef center, void *observer, CFSt
     dispatch_async(dispatch_get_main_queue(), ^{
         for (COCClockView *v in COCClocks.allObjects) [v reloadPrefs];
         for (UIView *v in COCHidden.allObjects) [v setNeedsLayout];
+        for (UIView *v in COCLocks.allObjects) { COCPlaceLock(v); [v.superview setNeedsLayout]; }
         for (UIViewController *vc in COCLists.allObjects) {
             SEL s = NSSelectorFromString(@"_updateListViewContentInset");
             if ([vc respondsToSelector:s]) [vc performSelector:s];
@@ -144,6 +192,7 @@ static void COCPrefsChanged(CFNotificationCenterRef center, void *observer, CFSt
         COCClocks = [NSHashTable weakObjectsHashTable];
         COCHidden = [NSHashTable weakObjectsHashTable];
         COCLists  = [NSHashTable weakObjectsHashTable];
+        COCLocks  = [NSHashTable weakObjectsHashTable];
 
         %init;
         if (NSClassFromString(@"CSMainPageContentViewController")) {

@@ -342,8 +342,10 @@ static void COCLayoutExpanded(const COCLayoutIn *in, COCLayoutOut *o) {
         o->date = CGRectMake(R.origin.x, R.origin.y, in->date.width, in->date.height);
         o->weather = CGRectMake(CGRectGetMaxX(R) - in->weather.width, R.origin.y,
                                 in->weather.width, in->weather.height);
-        dr = CGRectMake(R.origin.x, R.origin.y + rowH + 14,
-                        u * in->sx, u * COCAspect(4, 1, COC_STRETCH_FULL) * in->sy);
+        // Большие часы стоят по центру и растягиваются в обе стороны от него
+        CGFloat dw = u * in->sx;
+        dr = CGRectMake(CGRectGetMidX(R) - dw / 2, R.origin.y + rowH + 14,
+                        dw, u * COCAspect(4, 1, COC_STRETCH_FULL) * in->sy);
         COCSplitBlock4(dr, &o->hours, &o->mins);
     } else if (in->style == 2) {
         // Компактное 0851 (~68% ширины), дата под цифрами, виджеты колонкой справа
@@ -373,21 +375,23 @@ static void COCLayoutExpanded(const COCLayoutIn *in, COCLayoutOut *o) {
     for (int i = 0; i < nn; i++) span[i] = COCSpanOf(in->style, in->lng[i]);
 
     if (in->style == 3) {
-        // Сетка 4 колонки × 2 ряда под цифрами: малый — 1 клетка, длинный — 2
-        CGFloat sq = 0.216 * u * in->ws;
+        // Сетка 4 колонки × 2 ряда ровно под цифрами (по ширине часов, но не шире экрана): малый — 1 клетка, длинный — 2
+        CGFloat base = MIN(dr.size.width, u);
+        CGFloat sq = 0.216 * base * in->ws;
         if (4 * sq + 3 * 8 > u) sq = (u - 24) / 4;
-        CGFloat g = MAX(8, MIN((u - 4 * sq) / 3, 0.06 * u));
+        CGFloat g = MAX(8, MIN((base - 4 * sq) / 3, 0.06 * base));
         o->sq = sq;
+        CGFloat gx0 = CGRectGetMidX(dr) - (4 * sq + 3 * g) / 2;
         CGFloat y0 = CGRectGetMaxY(dr) + u * 0.07;
         CGFloat bottom = MAX(CGRectGetMaxY(dr), CGRectGetMaxY(o->date));
         o->ncell = 8;
         for (int c = 0; c < 8; c++)
-            o->cell[c] = CGRectMake(R.origin.x + (c % 4) * (sq + g), y0 + (c / 4) * (sq + g), sq, sq);
+            o->cell[c] = CGRectMake(gx0 + (c % 4) * (sq + g), y0 + (c / 4) * (sq + g), sq, sq);
         for (int i = 0; i < nn; i++) {
             int sl = in->slot[i];
             if (sl < 0 || sl > 7) sl = i < 8 ? i : 7;
             CGFloat w = span[i] * sq + (span[i] - 1) * g;
-            CGFloat x = R.origin.x + (sl % 4) * (sq + g);
+            CGFloat x = gx0 + (sl % 4) * (sq + g);
             CGFloat y = y0 + (sl / 4) * (sq + g);
             o->card[i] = CGRectMake(x, y, w, sq);
             bottom = MAX(bottom, y + sq);
@@ -432,7 +436,9 @@ static void COCLayoutCollapsed(const COCLayoutIn *in, COCLayoutOut *o, CGFloat s
 
     // Малые часы слева сверху, дата справа, виджеты рядом снизу — одинаково для всех вариантов
     CGFloat cw = u * 0.34 * in->k * in->smallK;
-    CGRect dr = CGRectMake(R.origin.x, R.origin.y, cw, cw * COCAspect(4, 1, COC_STRETCH_SMALL));
+    // Вариант 3: малые часы по центру (как и большие), остальные варианты — слева
+    CGFloat dx = (in->style == 3) ? CGRectGetMidX(R) - cw / 2 : R.origin.x;
+    CGRect dr = CGRectMake(dx, R.origin.y, cw, cw * COCAspect(4, 1, COC_STRETCH_SMALL));
     COCSplitBlock4(dr, &o->hours, &o->mins);
     o->hours = COCPairFrame(o->hours);
     o->mins = COCPairFrame(o->mins);
@@ -460,11 +466,20 @@ static void COCLayoutCollapsed(const COCLayoutIn *in, COCLayoutOut *o, CGFloat s
         COCGridPlace(span, n, 4, gc, gr);
         CGFloat y0 = CGRectGetMaxY(dr) + 20;
         CGFloat bottom = MAX(CGRectGetMaxY(dr), CGRectGetMaxY(o->dateS));
+        // Вариант 3: каждый ряд виджетов центруется под часами; в остальных — слева, как раньше
+        int rowCells[COC_MAXW];
+        memset(rowCells, 0, sizeof(rowCells));
+        for (int k = 0; k < n; k++) if (gr[k] < COC_MAXW) rowCells[gr[k]] += span[k];
         for (int k = 0; k < n; k++) {
             int i = ord[k];
             CGFloat w = span[k] * sq + (span[k] - 1) * g;
             CGFloat y = y0 + gr[k] * (sq + g);
-            o->card[i] = CGRectMake(R.origin.x + gc[k] * (sq + g), y, w, sq);
+            CGFloat x0 = R.origin.x;
+            if (in->style == 3) {
+                int rc = gr[k] < COC_MAXW ? rowCells[gr[k]] : 1;
+                x0 = CGRectGetMidX(dr) - (rc * sq + (rc - 1) * g) / 2;
+            }
+            o->card[i] = CGRectMake(x0 + gc[k] * (sq + g), y, w, sq);
             bottom = MAX(bottom, y + sq);
         }
         o->bottom = bottom;
@@ -604,10 +619,12 @@ static CGPathRef COCGlyphPath(unichar ch) {
 @property (nonatomic, copy) NSString *text;               // две цифры, например "08"
 @property (nonatomic, strong) UIColor *color;
 @property (nonatomic, assign) CGFloat outlineAlpha;       // 0 — без контура
+@property (nonatomic, assign) CGFloat bold;               // 0…1 — насколько цифры «утолщены» (шрифт тот же)
 @end
 
 @implementation COCDigitsView {
-    CAShapeLayer *_shape;
+    CAShapeLayer *_shape;   // заливка + такая же по цвету обводка (утолщение)
+    CAShapeLayer *_edge;    // тонкий светлый контур снаружи утолщённой формы
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -616,6 +633,11 @@ static CGPathRef COCGlyphPath(unichar ch) {
         self.userInteractionEnabled = NO;
         _color = [UIColor whiteColor];
         _outlineAlpha = 0.38;
+        _edge = [CAShapeLayer layer];
+        _edge.fillRule = kCAFillRuleEvenOdd;
+        _edge.lineJoin = kCALineJoinRound;
+        _edge.contentsScale = UIScreen.mainScreen.scale;
+        [self.layer addSublayer:_edge];
         _shape = [CAShapeLayer layer];
         _shape.fillRule = kCAFillRuleEvenOdd;
         _shape.lineJoin = kCALineJoinRound;
@@ -630,7 +652,9 @@ static CGPathRef COCGlyphPath(unichar ch) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _shape.fillColor = _color.CGColor;
-    _shape.strokeColor = _outlineAlpha > 0.001 ? [UIColor colorWithWhite:1 alpha:_outlineAlpha].CGColor : NULL;
+    _shape.strokeColor = _bold > 0.001 ? _color.CGColor : NULL;
+    _edge.fillColor = NULL;
+    _edge.strokeColor = _outlineAlpha > 0.001 ? [UIColor colorWithWhite:1 alpha:_outlineAlpha].CGColor : NULL;
     [CATransaction commit];
 }
 
@@ -641,6 +665,13 @@ static CGPathRef COCGlyphPath(unichar ch) {
 }
 - (void)setColor:(UIColor *)c { _color = c; [self applyStyle]; }
 - (void)setOutlineAlpha:(CGFloat)a { _outlineAlpha = a; [self applyStyle]; }
+- (void)setBold:(CGFloat)b {
+    b = MAX(0, MIN(1, b));
+    if (fabs(b - _bold) < 0.001) return;
+    _bold = b;
+    [self applyStyle];
+    [self setNeedsLayout];
+}
 
 - (void)layoutSubviews {
     [super layoutSubviews];
@@ -650,8 +681,10 @@ static CGPathRef COCGlyphPath(unichar ch) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _shape.frame = B;
+    _edge.frame = B;
     if (m == 0 || B.size.width < 1 || B.size.height < 1) {
         _shape.path = NULL;
+        _edge.path = NULL;
     } else {
         // Нативные единицы -> точки вида (вместе с полями под выступающие части глифов)
         CGFloat sx = B.size.width / (COCBlockW(m) + 2 * COC_PADX);
@@ -664,7 +697,12 @@ static CGPathRef COCGlyphPath(unichar ch) {
             CGPathAddPath(mp, &t, gp);
         }
         _shape.path = mp;
-        _shape.lineWidth = MAX(0.8, COC_CH * sy * 0.0030);
+        _edge.path = mp;
+        // Утолщение: обводка того же цвета (по ~1,8 pt на крупных часах при 45%); контур — кольцо снаружи
+        CGFloat boldW = _bold * COC_CH * sy * 0.012;
+        CGFloat ow = MAX(0.7, COC_CH * sy * 0.0016);
+        _shape.lineWidth = MAX(boldW, 0.01);
+        _edge.lineWidth = boldW + 2 * ow;
         CGPathRelease(mp);
     }
     [CATransaction commit];
@@ -681,6 +719,7 @@ static CGPathRef COCGlyphPath(unichar ch) {
 @property (nonatomic, strong) UILabel *subLabel;     // справа внизу, видно только в длинном виде
 @property (nonatomic, copy) NSString *symbol;
 @property (nonatomic, assign) CGFloat fillAlpha;
+- (void)setFillWhite:(CGFloat)white alpha:(CGFloat)alpha;
 - (void)setSymbol:(NSString *)symbol value:(NSString *)value title:(NSString *)title sub:(NSString *)sub;
 @end
 
@@ -730,6 +769,12 @@ static CGPathRef COCGlyphPath(unichar ch) {
 - (void)setFillAlpha:(CGFloat)fillAlpha {
     _fillAlpha = fillAlpha;
     self.backgroundColor = [UIColor colorWithWhite:1 alpha:fillAlpha];
+}
+
+// Подложка: серый тон (0 — чёрный … 1 — белый) с заданной плотностью. Тёмная и плотная — читаемее стекла.
+- (void)setFillWhite:(CGFloat)white alpha:(CGFloat)alpha {
+    _fillAlpha = alpha;
+    self.backgroundColor = [UIColor colorWithWhite:white alpha:alpha];
 }
 
 - (void)setSymbol:(NSString *)symbol value:(NSString *)value title:(NSString *)title sub:(NSString *)sub {
@@ -1074,6 +1119,162 @@ static void COCClockColors(NSInteger idx, BOOL duo, UIColor **hour, UIColor **mi
     if (!duo) h = m;
     *hour = h;
     *minute = m;
+}
+
+
+#pragma mark - Эффект глубины: картинка обоев и маска переднего плана (экспериментально)
+
+static id COCKV(id obj, NSString *key);
+
+// Ищем картинку внутри вида обоев: свойства, UIImageView, содержимое слоёв
+static UIImage *COCImageInView(UIView *v, int depth) {
+    if (!v || depth > 6) return nil;
+    for (NSString *k in @[ @"wallpaperImage", @"image", @"_image", @"currentImage" ]) {
+        id r = COCKV(v, k);
+        if ([r isKindOfClass:[UIImage class]]) return r;
+    }
+    if ([v isKindOfClass:[UIImageView class]] && ((UIImageView *)v).image) return ((UIImageView *)v).image;
+    id c = v.layer.contents;
+    if (c && CFGetTypeID((__bridge CFTypeRef)c) == CGImageGetTypeID())
+        return [UIImage imageWithCGImage:(__bridge CGImageRef)c];
+    for (UIView *s in v.subviews) {
+        UIImage *i = COCImageInView(s, depth + 1);
+        if (i) return i;
+    }
+    return nil;
+}
+
+// 1) файл wallpaper.jpg/png, который положил пользователь; 2) вид обоев в SpringBoard (если отдаёт картинку)
+static UIImage *COCDepthWallpaper(void) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *d in @[ @"/var/jb/var/mobile/Library/ColorOSClock", @"/var/mobile/Library/ColorOSClock" ]) {
+        for (NSString *n in @[ @"wallpaper.jpg", @"wallpaper.jpeg", @"wallpaper.png", @"wallpaper.heic" ]) {
+            NSString *f = [d stringByAppendingPathComponent:n];
+            if ([fm fileExistsAtPath:f]) {
+                UIImage *i = [UIImage imageWithContentsOfFile:f];
+                if (i) return i;
+            }
+        }
+    }
+    @try {
+        Class k = NSClassFromString(@"SBWallpaperController");
+        SEL sh = NSSelectorFromString(@"sharedInstance");
+        if (k && [k respondsToSelector:sh]) {
+            id inst = ((id (*)(id, SEL))objc_msgSend)(k, sh);
+            for (NSString *sn in @[ @"_wallpaperViewForVariant:", @"wallpaperViewForVariant:" ]) {
+                SEL sel = NSSelectorFromString(sn);
+                if (inst && [inst respondsToSelector:sel]) {
+                    id v = ((id (*)(id, SEL, long long))objc_msgSend)(inst, sel, 0);   // 0 = экран блокировки
+                    if ([v isKindOfClass:[UIView class]]) {
+                        UIImage *i = COCImageInView(v, 0);
+                        if (i) return i;
+                    }
+                }
+            }
+        }
+    } @catch (NSException *e) {}
+    return nil;
+}
+
+// Уменьшенная копия (длинная сторона не больше m) — для Vision и для отпечатка
+static UIImage *COCScaledImage(UIImage *img, CGFloat m) {
+    CGSize s = img.size;
+    if (s.width < 1 || s.height < 1) return nil;
+    CGFloat sc = MIN(1.0, m / MAX(s.width, s.height));
+    CGSize ns = CGSizeMake(MAX(1, floor(s.width * sc)), MAX(1, floor(s.height * sc)));
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.scale = 1;
+    fmt.opaque = YES;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:ns format:fmt];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *c) { [img drawInRect:CGRectMake(0, 0, ns.width, ns.height)]; }];
+}
+
+// Отпечаток картинки: размер + хэш 16×16 пикселей — по нему понимаем, что обои сменились
+static NSString *COCImageSig(UIImage *img) {
+    UIImage *t = COCScaledImage(img, 16);
+    CGImageRef cg = t.CGImage;
+    if (!cg) return @"none";
+    size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
+    NSMutableData *d = [NSMutableData dataWithLength:w * h * 4];
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(d.mutableBytes, w, h, 8, w * 4, cs, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (ctx) { CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), cg); CGContextRelease(ctx); }
+    return [NSString stringWithFormat:@"%.0fx%.0f-%lx", img.size.width, img.size.height, (unsigned long)d.hash];
+}
+
+// Прогон через Vision: iOS 17+ — маска главного объекта (VNGenerateForegroundInstanceMaskRequest);
+// iOS 15–16 — только люди (VNGeneratePersonSegmentationRequest). Всё через рантайм: сборка не зависит от версии SDK.
+// Результат: RGBA-картинка, где альфа = 1 − «передний план» (для CALayer.mask над цифрами), +1 или NULL.
+static CGImageRef COCDepthMaskFor(UIImage *img) {
+    @try {
+        UIImage *small = COCScaledImage(img, 1024);
+        if (!small.CGImage) return NULL;
+        [[NSBundle bundleWithPath:@"/System/Library/Frameworks/Vision.framework"] load];
+        Class hCls = NSClassFromString(@"VNImageRequestHandler");
+        if (!hCls) return NULL;
+        id handler = ((id (*)(id, SEL, CGImageRef, id))objc_msgSend)([hCls alloc], NSSelectorFromString(@"initWithCGImage:options:"),
+                                                                    small.CGImage, @{});
+        NSError *err = nil;
+        CVPixelBufferRef buf = NULL;
+
+        Class fgCls = NSClassFromString(@"VNGenerateForegroundInstanceMaskRequest");
+        if (fgCls) {
+            id req = [[fgCls alloc] init];
+            BOOL ok = ((BOOL (*)(id, SEL, id, NSError **))objc_msgSend)(handler, NSSelectorFromString(@"performRequests:error:"),
+                                                                       @[ req ], &err);
+            id obs = ok ? [[req valueForKey:@"results"] firstObject] : nil;
+            if (obs) {
+                id all = [obs valueForKey:@"allInstances"];
+                buf = ((CVPixelBufferRef (*)(id, SEL, id, id, NSError **))objc_msgSend)(
+                    obs, NSSelectorFromString(@"generateScaledMaskForImageForInstances:fromRequestHandler:error:"), all, handler, &err);
+            }
+        }
+        if (!buf) {
+            Class pCls = NSClassFromString(@"VNGeneratePersonSegmentationRequest");
+            if (pCls) {
+                id req = [[pCls alloc] init];
+                [req setValue:@1 forKey:@"qualityLevel"];             // balanced
+                BOOL ok = ((BOOL (*)(id, SEL, id, NSError **))objc_msgSend)(handler, NSSelectorFromString(@"performRequests:error:"),
+                                                                           @[ req ], &err);
+                id obs = ok ? [[req valueForKey:@"results"] firstObject] : nil;
+                if (obs) {
+                    CVPixelBufferRef pb = ((CVPixelBufferRef (*)(id, SEL))objc_msgSend)(obs, NSSelectorFromString(@"pixelBuffer"));
+                    if (pb) buf = CVPixelBufferRetain(pb);
+                }
+            }
+        }
+        if (!buf) return NULL;
+
+        CVPixelBufferLockBaseAddress(buf, kCVPixelBufferLock_ReadOnly);
+        size_t w = CVPixelBufferGetWidth(buf), h = CVPixelBufferGetHeight(buf), bpr = CVPixelBufferGetBytesPerRow(buf);
+        OSType fmt = CVPixelBufferGetPixelFormatType(buf);
+        const uint8_t *base = CVPixelBufferGetBaseAddress(buf);
+        CGImageRef out = NULL;
+        if (base && w > 0 && h > 0 && (fmt == kCVPixelFormatType_OneComponent8 || fmt == kCVPixelFormatType_OneComponent32Float)) {
+            NSMutableData *px = [NSMutableData dataWithLength:w * h * 4];
+            uint8_t *o = px.mutableBytes;
+            for (size_t y = 0; y < h; y++) {
+                const uint8_t *row = base + y * bpr;
+                for (size_t x = 0; x < w; x++) {
+                    float v = (fmt == kCVPixelFormatType_OneComponent8) ? row[x] / 255.0f : ((const float *)row)[x];
+                    v = v < 0 ? 0 : (v > 1 ? 1 : v);
+                    uint8_t a = (uint8_t)lroundf((1.0f - v) * 255.0f);   // где объект — прозрачно: цифры скрыты
+                    uint8_t *q = o + (y * w + x) * 4;
+                    q[0] = a; q[1] = a; q[2] = a; q[3] = a;              // premultiplied: чёрный/белый не важен, важна альфа
+                }
+            }
+            CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+            CGContextRef ctx = CGBitmapContextCreate(o, w, h, 8, w * 4, cs, kCGImageAlphaPremultipliedLast);
+            CGColorSpaceRelease(cs);
+            if (ctx) { out = CGBitmapContextCreateImage(ctx); CGContextRelease(ctx); }
+        }
+        CVPixelBufferUnlockBaseAddress(buf, kCVPixelBufferLock_ReadOnly);
+        CVPixelBufferRelease(buf);
+        return out;
+    } @catch (NSException *e) {
+        return NULL;
+    }
 }
 
 #pragma mark - Слежение за уведомлениями (геометрия ячеек на экране)
@@ -1619,11 +1820,17 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     NSInteger _style, _colorIdx;
     CGFloat _pT, _pL, _pB, _pR;
     CGFloat _size, _w, _h, _op, _ox, _oy;
-    CGFloat _wOp, _wRad, _wScale;
+    CGFloat _wOp, _wRad, _wScale, _wTone, _bold;
     NSString *_txt, *_city, *_worldZone, *_cdTitle, *_cdDate;
     NSMutableSet<NSNumber *> *_wLong;        // типы виджетов в длинном виде
     NSSet<NSNumber *> *_sessLong;
     BOOL _animLayout;
+    BOOL _depth;                             // экспериментальный эффект глубины включён
+    id _depthMask;                           // CGImage маски (альфа = 1 − передний план)
+    NSString *_depthSig;                     // отпечаток обоев, для которых посчитана маска
+    NSDate *_depthChecked;
+    BOOL _depthBusy;
+    CALayer *_maskH, *_maskM;                // маски на цифры часов и минут
     BOOL _land, _landHide;                   // горизонтальная ориентация / настройка «скрывать часы в ней»
     NSInteger _wShown;                       // сколько виджетов из списка помещается в текущем варианте
     NSMutableDictionary<NSNumber *, NSNumber *> *_wSlots;   // тип виджета -> номер ячейки (варианты 1 и 3)
@@ -1753,11 +1960,72 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     _minsV.color = m;
     _hoursV.outlineAlpha = _outline ? 0.38 : 0;
     _minsV.outlineAlpha = _outline ? 0.38 : 0;
+    _hoursV.bold = _bold;
+    _minsV.bold = _bold;
     _tint = h;
 }
 
 - (void)tick { [self refreshContent]; }
 - (void)weatherUpdated { [self refreshContent]; [self setNeedsLayout]; }
+
+#pragma mark Эффект глубины (экспериментально)
+
+// Раз в ~15 секунд (и при смене настройки) смотрим, не сменились ли обои; маску считаем в фоне
+- (void)updateDepth {
+    if (!_depth || !_enabled || _land) { [self applyDepthMasks]; return; }
+    if (_depthBusy) return;
+    if (_depthChecked && -[_depthChecked timeIntervalSinceNow] < 15) { [self applyDepthMasks]; return; }
+    _depthChecked = [NSDate date];
+    UIImage *img = COCDepthWallpaper();
+    if (!img) { _depthMask = nil; _depthSig = nil; [self applyDepthMasks]; return; }
+    _depthBusy = YES;
+    NSString *known = _depthSig;
+    BOOL have = (_depthMask != nil);
+    __weak COCClockView *ws = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSString *sig = COCImageSig(img);
+        CGImageRef m = NULL;
+        if (!(have && [sig isEqualToString:known])) m = COCDepthMaskFor(img);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            COCClockView *s = ws;
+            if (!s) { if (m) CGImageRelease(m); return; }
+            s->_depthBusy = NO;
+            if (m) { s->_depthMask = CFBridgingRelease(m); s->_depthSig = sig; }
+            else if (!(have && [sig isEqualToString:known])) { s->_depthMask = nil; s->_depthSig = nil; }
+            [s applyDepthMasks];
+        });
+    });
+}
+
+- (void)applyDepthMasks {
+    BOOL on = _depth && _enabled && !_land && !_editing && _depthMask != nil;
+    if (!on) {
+        if (_hoursV.layer.mask) _hoursV.layer.mask = nil;
+        if (_minsV.layer.mask) _minsV.layer.mask = nil;
+        return;
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!_maskH) { _maskH = [CALayer layer]; _maskM = [CALayer layer]; }
+    for (CALayer *m in @[ _maskH, _maskM ]) {
+        if (m.contents != _depthMask) m.contents = _depthMask;
+        m.contentsGravity = kCAGravityResizeAspectFill;   // обои на экране блокировки показаны «по заполнению»
+        m.magnificationFilter = kCAFilterLinear;
+        m.masksToBounds = YES;
+    }
+    if (_hoursV.layer.mask != _maskH) _hoursV.layer.mask = _maskH;
+    if (_minsV.layer.mask != _maskM) _minsV.layer.mask = _maskM;
+    [CATransaction commit];
+    [self layoutDepthMasks];
+}
+
+// Маска лежит на всём экране, поэтому её рамка — в координатах самих цифр
+- (void)layoutDepthMasks {
+    if (!_hoursV.layer.mask) return;
+    CGSize S = self.bounds.size;
+    _maskH.frame = CGRectMake(-_hoursV.frame.origin.x, -_hoursV.frame.origin.y, S.width, S.height);
+    _maskM.frame = CGRectMake(-_minsV.frame.origin.x, -_minsV.frame.origin.y, S.width, S.height);
+}
 
 #pragma mark Настройки
 
@@ -1769,6 +2037,7 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     _duo      = COCB(@"duoTone", YES);
     _boost    = COCF(@"hourBoost", 50);
     _outline  = COCB(@"digitOutline", YES);
+    _bold     = COCF(@"digitBold", 45) / 100.0;
 
     _pT = COCF(@"padTop", 110);
     _pL = COCF(@"padLeft", 24);
@@ -1791,7 +2060,8 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     _worldZone = COCS(@"worldZone", @"Asia/Tokyo");
     _cdTitle   = COCS(@"countdownTitle", @"Новый год");
     _cdDate    = COCS(@"countdownDate", @"2027-01-01");
-    _wOp      = COCF(@"widgetOpacity", 20);
+    _wOp      = COCF(@"widgetFill", 60);
+    _wTone    = COCF(@"widgetTone", -80);
     _wRad     = COCF(@"widgetRadius", 18);
     _wScale   = COCF(@"widgetScale", 100);
     _showWeather = COCB(@"showWeather", YES);
@@ -1804,6 +2074,9 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     _cForce   = COCB(@"collapseForce", NO);
     _debug    = COCB(@"debugOverlay", NO);
     _landHide = COCB(@"landscapeHide", NO);
+    BOOL depthWas = _depth;
+    _depth    = COCB(@"depthEffect", NO);
+    if (_depth != depthWas) _depthChecked = nil;
 
     if (_style < 1 || _style > 3) _style = 1;
 
@@ -1816,6 +2089,7 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     [self refreshContent];
     [self setNeedsLayout];
     [self syncLink];
+    [self updateDepth];
 }
 
 #pragma mark Виджеты (список и положение хранятся в настройках)
@@ -1975,7 +2249,8 @@ static int COCSlotFirstFree(const int *occ, int span, int cols, int rows) {
         for (NSNumber *t in vis) {
             COCWidgetCard *card = [[COCWidgetCard alloc] initWithFrame:CGRectMake(0, 0, 60, 60)];
             card.tag = t.integerValue;
-            card.fillAlpha = _wOp / 100.0 * 0.5;
+            // Тон −100…+100 → серый 0…1; плотность 0…100% → альфа до 0,7 (как нижняя капсула)
+            [card setFillWhite:MAX(0, MIN(1, 0.5 + 0.5 * _wTone / 100.0)) alpha:0.7 * _wOp / 100.0];
             if (@available(iOS 13.0, *)) card.layer.cornerCurve = kCACornerCurveContinuous;
             [self addSubview:card];
             [_cards addObject:card];
@@ -2297,6 +2572,7 @@ static int COCSlotFirstFree(const int *occ, int span, int cols, int rows) {
 
     _hoursV.frame = f.hours;
     _minsV.frame = f.mins;
+    [self layoutDepthMasks];
     _hoursV.alpha = op;
     _minsV.alpha = op;
 
@@ -2403,6 +2679,7 @@ static void COCSetPref(NSString *key, double v) { COCSetPrefObj(key, @(v)); }
     UIView *host = self.superview;
     if (!host || _editing) return;
     _editing = YES;
+    [self applyDepthMasks];   // во время правки часы видны целиком
     _editStart = CACurrentMediaTime();
     _sess[0] = _size; _sess[1] = _w; _sess[2] = _h; _sess[3] = _ox; _sess[4] = _oy;
     _sessList = [_wList copy];
@@ -2453,6 +2730,7 @@ static void COCSetPref(NSString *key, double v) { COCSetPrefObj(key, @(v)); }
         _wOff = _sessOff;
     }
     _editing = NO;
+    [self applyDepthMasks];
     [self setKeepAwake:NO];
     [self rebuildCards];
     COCEditorView *e = _editor;
@@ -2490,7 +2768,9 @@ static void COCSetPref(NSString *key, double v) { COCSetPrefObj(key, @(v)); }
 - (void)editorResizeCorner:(CGPoint)c lockRatio:(BOOL)lock {
     CGRect F = _snapFrame;
     if (F.size.width < 1 || F.size.height < 1) return;
-    CGFloat W1 = MAX(40, MIN(self.bounds.size.width * 1.2, c.x - F.origin.x));
+    // Вариант 3: часы стоят по центру — тянем угол, а они растут в обе стороны
+    CGFloat W1 = (_style == 3) ? 2 * (c.x - CGRectGetMidX(F)) : c.x - F.origin.x;
+    W1 = MAX(40, MIN(self.bounds.size.width * 1.2, W1));
     CGFloat H1 = MAX(30, c.y - F.origin.y);
     CGFloat fx = W1 / F.size.width, fy = H1 / F.size.height;
     if (lock) {
@@ -2732,6 +3012,7 @@ static void COCSetPref(NSString *key, double v) { COCSetPrefObj(key, @(v)); }
 #pragma mark Привод анимации
 
 - (void)wake {
+    [self updateDepth];
     _activeUntil = CACurrentMediaTime() + 0.8;
     if (_link) _link.preferredFramesPerSecond = 0;
     else [self syncLink];

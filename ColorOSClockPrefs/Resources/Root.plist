@@ -10,7 +10,7 @@
 			<key>footerText</key>
 			<string>Часы и виджеты: двойной тап по самим часам на экране блокировки → тяни часы и виджеты, уголок — размер часов.</string>
 			<key>label</key>
-			<string>Основное · v0.12</string>
+			<string>Основное · v0.13</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -197,8 +197,10 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Шрифт тот же, цифры чуть толще. 0 — как было, 100 — заметно жирнее.</string>
 			<key>label</key>
-			<string>Отступ сверху</string>
+			<string>Жирность цифр, %</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -206,85 +208,13 @@
 			<key>cell</key>
 			<string>PSSliderCell</string>
 			<key>default</key>
-			<real>110.0</real>
+			<real>45.0</real>
 			<key>defaults</key>
 			<string>com.coloros.clocktweak</string>
 			<key>key</key>
-			<string>padTop</string>
+			<string>digitBold</string>
 			<key>max</key>
-			<real>300.0</real>
-			<key>min</key>
-			<real>0.0</real>
-			<key>showValue</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>Отступ снизу</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.coloros.clocktweak/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSliderCell</string>
-			<key>default</key>
-			<real>0.0</real>
-			<key>defaults</key>
-			<string>com.coloros.clocktweak</string>
-			<key>key</key>
-			<string>padBottom</string>
-			<key>max</key>
-			<real>300.0</real>
-			<key>min</key>
-			<real>0.0</real>
-			<key>showValue</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>Отступ слева</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.coloros.clocktweak/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSliderCell</string>
-			<key>default</key>
-			<real>24.0</real>
-			<key>defaults</key>
-			<string>com.coloros.clocktweak</string>
-			<key>key</key>
-			<string>padLeft</string>
-			<key>max</key>
-			<real>150.0</real>
-			<key>min</key>
-			<real>0.0</real>
-			<key>showValue</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>Отступ справа</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.coloros.clocktweak/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSliderCell</string>
-			<key>default</key>
-			<real>24.0</real>
-			<key>defaults</key>
-			<string>com.coloros.clocktweak</string>
-			<key>key</key>
-			<string>padRight</string>
-			<key>max</key>
-			<real>150.0</real>
+			<real>100.0</real>
 			<key>min</key>
 			<real>0.0</real>
 			<key>showValue</key>
@@ -311,54 +241,6 @@
 			<real>100.0</real>
 			<key>min</key>
 			<real>5.0</real>
-			<key>showValue</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>Сдвиг по горизонтали</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.coloros.clocktweak/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSliderCell</string>
-			<key>default</key>
-			<real>0.0</real>
-			<key>defaults</key>
-			<string>com.coloros.clocktweak</string>
-			<key>key</key>
-			<string>offsetX</string>
-			<key>max</key>
-			<real>200.0</real>
-			<key>min</key>
-			<real>-200.0</real>
-			<key>showValue</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>Сдвиг по вертикали</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.coloros.clocktweak/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSliderCell</string>
-			<key>default</key>
-			<real>0.0</real>
-			<key>defaults</key>
-			<string>com.coloros.clocktweak</string>
-			<key>key</key>
-			<string>offsetY</string>
-			<key>max</key>
-			<real>300.0</real>
-			<key>min</key>
-			<real>-300.0</real>
 			<key>showValue</key>
 			<true/>
 		</dict>
@@ -469,6 +351,50 @@
 			<string>debugOverlay</string>
 			<key>label</key>
 			<string>Отладочная строка</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Переносит значок замка в строку состояния слева от выреза, на уровне значков справа.</string>
+			<key>label</key>
+			<string>Замок Face ID</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.coloros.clocktweak/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.coloros.clocktweak</string>
+			<key>key</key>
+			<string>lockInStatusBar</string>
+			<key>label</key>
+			<string>Замок в строке состояния</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Часы прячутся за главным объектом обоев (горы, человек, дерево), как на ColorOS и iOS. Нужно распознавание объекта: полностью работает на iOS 17+, на iOS 15–16 — только если на обоях человек. Если обои не удаётся получить автоматически, положи картинку обоев как /var/mobile/Library/ColorOSClock/wallpaper.jpg (rootless: /var/jb/var/mobile/Library/ColorOSClock/wallpaper.jpg). Применяется к часам всех трёх вариантов.</string>
+			<key>label</key>
+			<string>Эффект глубины (экспериментально)</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.coloros.clocktweak/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.coloros.clocktweak</string>
+			<key>key</key>
+			<string>depthEffect</string>
+			<key>label</key>
+			<string>Эффект глубины</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -637,8 +563,10 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Насколько заметна тёмная (или светлая) подложка за виджетом.</string>
 			<key>label</key>
-			<string>Прозрачность виджетов, %</string>
+			<string>Плотность подложки виджетов, %</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -646,15 +574,41 @@
 			<key>cell</key>
 			<string>PSSliderCell</string>
 			<key>default</key>
-			<real>20.0</real>
+			<real>60.0</real>
 			<key>defaults</key>
 			<string>com.coloros.clocktweak</string>
 			<key>key</key>
-			<string>widgetOpacity</string>
+			<string>widgetFill</string>
 			<key>max</key>
 			<real>100.0</real>
 			<key>min</key>
 			<real>0.0</real>
+			<key>showValue</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>−100 — почти чёрная (как нижняя капсула), 0 — серая, +100 — светлая.</string>
+			<key>label</key>
+			<string>Тон подложки: темнее ← → светлее</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.coloros.clocktweak/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>default</key>
+			<real>-80.0</real>
+			<key>defaults</key>
+			<string>com.coloros.clocktweak</string>
+			<key>key</key>
+			<string>widgetTone</string>
+			<key>max</key>
+			<real>100.0</real>
+			<key>min</key>
+			<real>-100.0</real>
 			<key>showValue</key>
 			<true/>
 		</dict>
