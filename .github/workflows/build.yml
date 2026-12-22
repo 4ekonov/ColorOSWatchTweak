@@ -17,7 +17,14 @@ jobs:
       - name: Build rootless deb (Dopamine / palera1n rootless)
         run: |
           chmod 755 layout/DEBIAN/postinst
-          make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
+          set -o pipefail
+          make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless 2>&1 | tee build.log
+
+      # При падении сборки выводим строки с ошибками прямо в «Аннотации» запуска
+      - name: Show build errors
+        if: failure()
+        run: |
+          grep -nE "error|Error|undefined" build.log | head -15 | while IFS= read -r l; do echo "::error::${l}"; done
 
       - name: Show result
         run: |
