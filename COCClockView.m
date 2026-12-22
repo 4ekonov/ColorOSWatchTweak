@@ -1,4 +1,6 @@
 #import <objc/message.h>
+#import <CoreVideo/CoreVideo.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <dlfcn.h>
 #import <string.h>
 #import <math.h>

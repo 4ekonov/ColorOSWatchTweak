@@ -5,6 +5,9 @@ INSTALL_TARGET_PROCESSES = SpringBoard
 # Для rootless (Dopamine / palera1n rootless) собирай с:
 #   make package THEOS_PACKAGE_SCHEME=rootless
 
+# Предупреждения компилятора не должны ронять сборку: у разных версий Xcode они разные
+GO_EASY_ON_ME = 1
+
 include $(THEOS)/makefiles/common.mk
 
 # GitHub при загрузке файлов через браузер теряет права на запуск — выставляем их сами,
