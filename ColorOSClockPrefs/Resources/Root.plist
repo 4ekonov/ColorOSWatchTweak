@@ -10,7 +10,7 @@
 			<key>footerText</key>
 			<string>Часы и виджеты: двойной тап по самим часам на экране блокировки → тяни часы и виджеты, уголок — размер часов.</string>
 			<key>label</key>
-			<string>Основное · v0.13.1</string>
+			<string>Основное · v0.14</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -373,6 +373,20 @@
 			<string>lockInStatusBar</string>
 			<key>label</key>
 			<string>Замок в строке состояния</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.coloros.clocktweak/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.coloros.clocktweak</string>
+			<key>key</key>
+			<string>hideCarrier</string>
+			<key>label</key>
+			<string>Скрыть название оператора</string>
 		</dict>
 		<dict>
 			<key>cell</key>

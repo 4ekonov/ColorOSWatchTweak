@@ -378,10 +378,12 @@ static void COCLayoutExpanded(const COCLayoutIn *in, COCLayoutOut *o) {
 
     if (in->style == 3) {
         // Сетка 4 колонки × 2 ряда ровно под цифрами (по ширине часов, но не шире экрана): малый — 1 клетка, длинный — 2
-        CGFloat base = MIN(dr.size.width, u);
-        CGFloat sq = 0.216 * base * in->ws;
-        if (4 * sq + 3 * 8 > u) sq = (u - 24) / 4;
-        CGFloat g = MAX(8, MIN((base - 4 * sq) / 3, 0.06 * base));
+        // Ширина сетки = ширина самих часов (от края до края цифр), без ограничения шириной экрана
+        CGFloat base = dr.size.width;
+        CGFloat g0 = MAX(8, 0.045 * base);
+        CGFloat sq = (base - 3 * g0) / 4 * MIN(in->ws, 1.0);
+        if (sq < 8) sq = 8;
+        CGFloat g = MAX(6, MIN((base - 4 * sq) / 3, 0.12 * base));
         o->sq = sq;
         CGFloat gx0 = CGRectGetMidX(dr) - (4 * sq + 3 * g) / 2;
         CGFloat y0 = CGRectGetMaxY(dr) + u * 0.07;
@@ -622,6 +624,7 @@ static CGPathRef COCGlyphPath(unichar ch) {
 @property (nonatomic, strong) UIColor *color;
 @property (nonatomic, assign) CGFloat outlineAlpha;       // 0 — без контура
 @property (nonatomic, assign) CGFloat bold;               // 0…1 — насколько цифры «утолщены» (шрифт тот же)
+@property (nonatomic, assign) CGFloat widthScale;         // 0.6…1.4 — ширина самих цифр (ячейки не двигаются), 1 = как раньше
 @end
 
 @implementation COCDigitsView {
@@ -635,6 +638,7 @@ static CGPathRef COCGlyphPath(unichar ch) {
         self.userInteractionEnabled = NO;
         _color = [UIColor whiteColor];
         _outlineAlpha = 0.38;
+        _widthScale = 1.0;
         _edge = [CAShapeLayer layer];
         _edge.fillRule = kCAFillRuleEvenOdd;
         _edge.lineJoin = kCALineJoinRound;
@@ -667,6 +671,13 @@ static CGPathRef COCGlyphPath(unichar ch) {
 }
 - (void)setColor:(UIColor *)c { _color = c; [self applyStyle]; }
 - (void)setOutlineAlpha:(CGFloat)a { _outlineAlpha = a; [self applyStyle]; }
+- (void)setWidthScale:(CGFloat)w {
+    w = MAX(0.5, MIN(1.5, w));
+    if (fabs(w - _widthScale) < 0.001) return;
+    _widthScale = w;
+    [self setNeedsLayout];
+}
+
 - (void)setBold:(CGFloat)b {
     b = MAX(0, MIN(1, b));
     if (fabs(b - _bold) < 0.001) return;
@@ -695,7 +706,10 @@ static CGPathRef COCGlyphPath(unichar ch) {
         for (NSUInteger j = 0; j < m; j++) {
             CGPathRef gp = COCGlyphPath([_text characterAtIndex:j]);
             if (!gp) continue;
-            CGAffineTransform t = CGAffineTransformMake(sx, 0, 0, sy, (COC_PADX + j * COC_PITCH) * sx, COC_PADY * sy);
+            CGFloat wsc = _widthScale > 0.01 ? _widthScale : 1.0;
+            // Ширина цифры меняется вокруг центра её ячейки — шаг между цифрами остаётся прежним
+            CGAffineTransform t = CGAffineTransformMake(sx * wsc, 0, 0, sy,
+                (COC_PADX + j * COC_PITCH + COC_BW * 0.5 * (1.0 - wsc)) * sx, COC_PADY * sy);
             CGPathAddPath(mp, &t, gp);
         }
         _shape.path = mp;
@@ -1418,6 +1432,11 @@ static void COCCollectCells(UIView *v, int depth, int *budget, UIView *skip,
 - (BOOL)editorCanResize;
 - (BOOL)editorIsLongAtIndex:(NSInteger)i;
 - (BOOL)editorSetLong:(BOOL)lg atIndex:(NSInteger)i;
+// Ширина цифр и вариант часов прямо из редактора
+- (CGFloat)editorDigitWidth;                 // в процентах, 100 = как раньше
+- (void)editorSetDigitWidth:(CGFloat)pct;
+- (NSInteger)editorStyle;
+- (void)editorSetStyle:(NSInteger)st;
 @end
 
 static NSString *COCWidgetName(NSInteger t) {
@@ -1448,6 +1467,9 @@ static NSString *COCWidgetName(NSInteger t) {
     UIView *_gripV;
     UIButton *_done, *_cancel, *_reset, *_ratio, *_add;
     UILabel *_title, *_hint;
+    UISegmentedControl *_styleSeg;
+    UISlider *_widthSlider;
+    UILabel *_widthLbl, *_widthVal;
     UIView *_panel;
     BOOL _panelOpen;
     CGFloat _panelH;
@@ -1471,7 +1493,7 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     [b setTitleColor:fg forState:UIControlStateNormal];
     b.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     b.backgroundColor = bg;
-    b.contentEdgeInsets = UIEdgeInsetsMake(8, 16, 8, 16);
+    b.contentEdgeInsets = UIEdgeInsetsMake(8, 13, 8, 13);
     b.layer.cornerRadius = 18;
     [b sizeToFit];
     CGRect f = b.frame;
@@ -1520,7 +1542,7 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
         _done = COCPill(@"Готово", gold, [UIColor blackColor]);
         _reset = COCPill(@"Сбросить", dark, [UIColor whiteColor]);
         _add = COCPill(@"+ Виджет", dark, [UIColor whiteColor]);
-        _ratio = COCPill(@"Пропорции часов: вкл", dark, [UIColor whiteColor]);
+        _ratio = COCPill(@"Пропорции: вкл", dark, [UIColor whiteColor]);
         [_cancel addTarget:self action:@selector(onCancel) forControlEvents:UIControlEventTouchUpInside];
         [_done addTarget:self action:@selector(onDone) forControlEvents:UIControlEventTouchUpInside];
         [_reset addTarget:self action:@selector(onReset) forControlEvents:UIControlEventTouchUpInside];
@@ -1528,19 +1550,53 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
         [_ratio addTarget:self action:@selector(onRatio) forControlEvents:UIControlEventTouchUpInside];
         for (UIButton *b in @[ _cancel, _done, _reset, _add, _ratio ]) [self addSubview:b];
 
+        // Вариант часов (1 — вертикальные, 2 — компактные, 3 — большие) и ширина цифр — внизу, под часами
+        _styleSeg = [[UISegmentedControl alloc] initWithItems:@[ @"Вертикальные", @"Компактные", @"Большие" ]];
+        _styleSeg.selectedSegmentIndex = MAX(0, MIN(2, [clock editorStyle] - 1));
+        _styleSeg.backgroundColor = [UIColor colorWithWhite:0.12 alpha:0.62];
+        if (@available(iOS 13.0, *)) _styleSeg.selectedSegmentTintColor = gold;
+        [_styleSeg setTitleTextAttributes:@{ NSForegroundColorAttributeName: [UIColor whiteColor],
+                                             NSFontAttributeName: [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold] }
+                                 forState:UIControlStateNormal];
+        [_styleSeg setTitleTextAttributes:@{ NSForegroundColorAttributeName: [UIColor blackColor],
+                                             NSFontAttributeName: [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold] }
+                                 forState:UIControlStateSelected];
+        [_styleSeg addTarget:self action:@selector(onStyle:) forControlEvents:UIControlEventValueChanged];
+        [self addSubview:_styleSeg];
+
+        _widthLbl = [[UILabel alloc] init];
+        _widthLbl.text = @"Ширина цифр";
+        _widthLbl.textColor = [UIColor whiteColor];
+        _widthLbl.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+        [self addSubview:_widthLbl];
+        _widthVal = [[UILabel alloc] init];
+        _widthVal.textColor = [UIColor colorWithWhite:1 alpha:0.85];
+        _widthVal.font = [UIFont monospacedDigitSystemFontOfSize:14 weight:UIFontWeightMedium];
+        _widthVal.textAlignment = NSTextAlignmentRight;
+        [self addSubview:_widthVal];
+        _widthSlider = [[UISlider alloc] init];
+        _widthSlider.minimumValue = 70;
+        _widthSlider.maximumValue = 130;
+        _widthSlider.value = [clock editorDigitWidth];
+        _widthSlider.minimumTrackTintColor = gold;
+        _widthSlider.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.35];
+        [_widthSlider addTarget:self action:@selector(onWidth:) forControlEvents:UIControlEventValueChanged];
+        [self addSubview:_widthSlider];
+        _widthVal.text = [NSString stringWithFormat:@"%d%%", (int)round(_widthSlider.value)];
+
         _panel = [[UIView alloc] init];
         _panel.hidden = YES;
         [self addSubview:_panel];
 
         _title = [[UILabel alloc] init];
-        _title.text = @"Экран блокировки · v0.12";
+        _title.text = @"Экран блокировки · v0.14";
         _title.textColor = [UIColor whiteColor];
         _title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
         [_title sizeToFit];
         [self addSubview:_title];
 
         _hint = [[UILabel alloc] init];
-        _hint.text = @"Тяни часы и виджеты (по ячейкам) · уголок часов — размер · ↔ на виджете — малый/длинный";
+        _hint.text = @"Тяни часы и виджеты · уголок — размер часов · ↔ — малый/длинный виджет";
         _hint.textColor = [UIColor colorWithWhite:1 alpha:0.85];
         _hint.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
         _hint.textAlignment = NSTextAlignmentCenter;
@@ -1562,13 +1618,24 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     _done.frame = CGRectMake(W - 16 - _done.bounds.size.width, top, _done.bounds.size.width, 36);
     _title.center = CGPointMake(W / 2, top + 18);
 
-    CGFloat by = H - 215, gap = 10;
-    CGFloat total = _reset.bounds.size.width + gap + _add.bounds.size.width;
-    _reset.frame = CGRectMake((W - total) / 2, by, _reset.bounds.size.width, 36);
-    _add.frame = CGRectMake(CGRectGetMaxX(_reset.frame) + gap, by, _add.bounds.size.width, 36);
-    _ratio.frame = CGRectMake((W - _ratio.bounds.size.width) / 2, by + 46, _ratio.bounds.size.width, 36);
-    _hint.frame = CGRectMake(16, by - 28, W - 32, 20);
-    [self layoutPanelWidth:W - 32 bottom:by - 34 left:16];
+    // Нижняя зона (три ряда, заканчивается выше кнопок экрана блокировки): вариант часов, ширина цифр, кнопки
+    CGFloat gap = 8;
+    CGFloat rowBtn = H - 125 - 36;
+    CGFloat rowSl = rowBtn - 8 - 30;
+    CGFloat rowSeg = rowSl - 8 - 32;
+    CGFloat by = rowSeg;
+    CGFloat total = _reset.bounds.size.width + _add.bounds.size.width + _ratio.bounds.size.width + 2 * gap;
+    CGFloat x0 = (W - total) / 2;
+    _reset.frame = CGRectMake(x0, rowBtn, _reset.bounds.size.width, 36);
+    _add.frame = CGRectMake(CGRectGetMaxX(_reset.frame) + gap, rowBtn, _add.bounds.size.width, 36);
+    _ratio.frame = CGRectMake(CGRectGetMaxX(_add.frame) + gap, rowBtn, _ratio.bounds.size.width, 36);
+    _styleSeg.frame = CGRectMake(16, rowSeg, W - 32, 32);
+    _widthLbl.frame = CGRectMake(20, rowSl, 104, 30);
+    _widthVal.frame = CGRectMake(W - 20 - 46, rowSl, 46, 30);
+    _widthSlider.frame = CGRectMake(CGRectGetMaxX(_widthLbl.frame) + 4, rowSl,
+                                    CGRectGetMinX(_widthVal.frame) - 8 - (CGRectGetMaxX(_widthLbl.frame) + 4), 30);
+    _hint.frame = CGRectMake(16, by - 26, W - 32, 20);
+    [self layoutPanelWidth:W - 32 bottom:by - 32 left:16];
     [self refresh];
 }
 
@@ -1691,7 +1758,25 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
 
 - (void)onCancel { [_clock endEditingSave:NO]; }
 - (void)onDone { [_clock endEditingSave:YES]; }
-- (void)onReset { [_clock editorReset]; _panelOpen = NO; [self setNeedsLayout]; }
+- (void)onReset {
+    [_clock editorReset];
+    _panelOpen = NO;
+    _widthSlider.value = [_clock editorDigitWidth];
+    _widthVal.text = [NSString stringWithFormat:@"%d%%", (int)round(_widthSlider.value)];
+    [self setNeedsLayout];
+}
+- (void)onWidth:(UISlider *)sl {
+    float v = roundf(sl.value);
+    if (fabsf(v - 100) < 3) v = 100;                      // липнет к исходной ширине
+    if (v != sl.value) sl.value = v;
+    _widthVal.text = [NSString stringWithFormat:@"%d%%", (int)v];
+    [_clock editorSetDigitWidth:v];
+}
+- (void)onStyle:(UISegmentedControl *)sc {
+    _panelOpen = NO;
+    [_clock editorSetStyle:sc.selectedSegmentIndex + 1];
+    [self setNeedsLayout];
+}
 - (void)onAdd {
     if (![_clock editorMissingTypes].count || ![_clock editorHasRoom]) return;
     _panelOpen = !_panelOpen;
@@ -1708,7 +1793,7 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
 }
 - (void)onRatio {
     _keepRatio = !_keepRatio;
-    [_ratio setTitle:_keepRatio ? @"Пропорции часов: вкл" : @"Пропорции часов: выкл" forState:UIControlStateNormal];
+    [_ratio setTitle:_keepRatio ? @"Пропорции: вкл" : @"Пропорции: выкл" forState:UIControlStateNormal];
     [_ratio sizeToFit];
     CGRect r = _ratio.frame; r.size.height = 36; _ratio.frame = r;
     [self setNeedsLayout];
@@ -1822,7 +1907,9 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     NSInteger _style, _colorIdx;
     CGFloat _pT, _pL, _pB, _pR;
     CGFloat _size, _w, _h, _op, _ox, _oy;
-    CGFloat _wOp, _wRad, _wScale, _wTone, _bold;
+    CGFloat _wOp, _wRad, _wScale, _wTone, _bold, _digitW, _sessDigitW;
+    NSInteger _sessStyle;
+    NSMutableDictionary<NSNumber *, NSMutableDictionary *> *_styleSlots;
     NSString *_txt, *_city, *_worldZone, *_cdTitle, *_cdDate;
     NSMutableSet<NSNumber *> *_wLong;        // типы виджетов в длинном виде
     NSSet<NSNumber *> *_sessLong;
@@ -1964,6 +2051,8 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     _minsV.outlineAlpha = _outline ? 0.38 : 0;
     _hoursV.bold = _bold;
     _minsV.bold = _bold;
+    _hoursV.widthScale = _digitW;
+    _minsV.widthScale = _digitW;
     _tint = h;
 }
 
@@ -2040,6 +2129,7 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     _boost    = COCF(@"hourBoost", 50);
     _outline  = COCB(@"digitOutline", YES);
     _bold     = COCF(@"digitBold", 45) / 100.0;
+    _digitW   = MAX(0.6, MIN(1.4, COCF(@"digitWidth", 100) / 100.0));
 
     _pT = COCF(@"padTop", 110);
     _pL = COCF(@"padLeft", 24);
@@ -2688,6 +2778,9 @@ static void COCSetPref(NSString *key, double v) { COCSetPrefObj(key, @(v)); }
     _sessLong = [_wLong copy];
     _sessSlots = [_wSlots copy];
     _sessOff = _wOff;
+    _sessStyle = _style;
+    _sessDigitW = _digitW;
+    _styleSlots = [NSMutableDictionary dictionary];
     [self rebuildCards];            // в редакторе виджеты видны, даже если выключены в настройках
     [self setKeepAwake:YES];
 
@@ -2713,11 +2806,15 @@ static void COCSetPref(NSString *key, double v) { COCSetPrefObj(key, @(v)); }
         COCSetPref(@"offsetY", _oy);
         COCSetPrefObj(@"widgetList", [_wList copy]);
         COCSetPrefObj(@"widgetLong", [_wLong allObjects] ?: @[]);
-        if (_style != 2) {
+        if (_style != 2) _styleSlots[@(_style)] = [_wSlots mutableCopy];
+        for (NSNumber *st in _styleSlots) {
             NSMutableDictionary *sd = [NSMutableDictionary dictionary];
-            for (NSNumber *k in _wSlots) sd[[k stringValue]] = _wSlots[k];
-            COCSetPrefObj(_style == 3 ? @"widgetSlots3" : @"widgetSlots1", sd);
+            NSDictionary *src = _styleSlots[st];
+            for (NSNumber *k in src) sd[[k stringValue]] = src[k];
+            COCSetPrefObj(st.integerValue == 3 ? @"widgetSlots3" : @"widgetSlots1", sd);
         }
+        COCSetPref(@"layout", (double)_style);
+        COCSetPref(@"digitWidth", round(_digitW * 100.0));
         COCSetPrefObj(@"widgetPos", @[ @(_wOff.x), @(_wOff.y) ]);
         if (!_wEnPref && _wList.count > 0) {
             _wEnPref = YES;
@@ -2730,7 +2827,11 @@ static void COCSetPref(NSString *key, double v) { COCSetPrefObj(key, @(v)); }
         _wLong = [_sessLong mutableCopy] ?: [NSMutableSet set];
         _wSlots = [_sessSlots mutableCopy] ?: [NSMutableDictionary dictionary];
         _wOff = _sessOff;
+        _style = _sessStyle;
+        _digitW = _sessDigitW;
+        [self updateColors];
     }
+    _styleSlots = nil;
     _editing = NO;
     [self applyDepthMasks];
     [self setKeepAwake:NO];
@@ -2790,6 +2891,8 @@ static void COCSetPref(NSString *key, double v) { COCSetPrefObj(key, @(v)); }
 
 - (void)editorReset {
     _size = 100; _w = 100; _h = 100; _ox = 0; _oy = 0;
+    _digitW = 1.0;
+    [self updateColors];
     _wList = [@[ @0, @1 ] mutableCopy];
     [_wLong removeAllObjects];
     [_wSlots removeAllObjects];
@@ -2797,6 +2900,44 @@ static void COCSetPref(NSString *key, double v) { COCSetPrefObj(key, @(v)); }
     [self rebuildCards];
     [self setNeedsLayout];
     [self layoutIfNeeded];
+}
+
+- (CGFloat)editorDigitWidth { return _digitW * 100.0; }
+
+- (void)editorSetDigitWidth:(CGFloat)pct {
+    _digitW = MAX(0.6, MIN(1.4, pct / 100.0));
+    _hoursV.widthScale = _digitW;
+    _minsV.widthScale = _digitW;
+}
+
+- (NSInteger)editorStyle { return _style; }
+
+// Смена варианта часов без захода в настройки. У каждого варианта свои ячейки виджетов:
+// текущие запоминаем, для нового берём то, что уже правили в этой сессии, иначе — сохранённое.
+- (void)editorSetStyle:(NSInteger)st {
+    if (st < 1 || st > 3 || st == _style || !_editing) return;
+    if (_style != 2) _styleSlots[@(_style)] = [_wSlots mutableCopy];
+    _style = st;
+    NSMutableDictionary<NSNumber *, NSNumber *> *ns = [NSMutableDictionary dictionary];
+    NSDictionary *cached = _styleSlots[@(st)];
+    if (cached) {
+        [ns addEntriesFromDictionary:cached];
+    } else if (st != 2) {
+        NSDictionary *sd = COCCopyPref(st == 3 ? @"widgetSlots3" : @"widgetSlots1");
+        if ([sd isKindOfClass:[NSDictionary class]]) {
+            for (id k in sd) {
+                id v = sd[k];
+                if ([k isKindOfClass:[NSString class]] && [v isKindOfClass:[NSNumber class]])
+                    ns[@([k integerValue])] = @([v integerValue]);
+            }
+        }
+    }
+    _wSlots = ns;
+    [self rebuildCards];
+    [self setNeedsLayout];
+    [self layoutIfNeeded];
+    [self syncLink];
+    [self wake];
 }
 
 #pragma mark Редактор: виджеты

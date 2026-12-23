@@ -13,14 +13,46 @@
 @end
 @interface SBUIProudLockIconView : UIView
 @end
+@interface _UIStatusBarStringView : UILabel
+@end
 
 static NSHashTable *COCClocks;   // наши view часов
 static NSHashTable *COCHidden;   // скрытые штатные view часов
 static NSHashTable *COCLists;    // контроллеры списка уведомлений
 static NSHashTable *COCLocks;    // значки замка Face ID
+static NSHashTable *COCCarriers; // подписи оператора в строке состояния, которые мы скрыли
 
 static BOOL COCEnabled(void) {
     return COCB(@"enabled", YES);
+}
+
+
+// ---- Замок при разблокировке ---------------------------------------------------------
+// Замок перенесён в строку состояния и больше не уходит вместе со штатной анимацией (висел на рабочем
+// столе и пропадал рывком). Поэтому при уходе экрана блокировки гасим его сами: плавно и быстро.
+static NSMapTable *COCLockAlpha;   // замок -> его прозрачность до нашего затухания
+
+static void COCFadeLocks(BOOL animated) {
+    if (!(COCEnabled() && COCB(@"lockInStatusBar", YES))) return;
+    for (UIView *l in COCLocks.allObjects) {
+        if (!l.window) continue;
+        if (![COCLockAlpha objectForKey:l]) [COCLockAlpha setObject:@(l.alpha) forKey:l];
+        if (!animated) { l.alpha = 0; continue; }
+        [UIView animateWithDuration:0.18 delay:0
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:^{ l.alpha = 0; } completion:nil];
+    }
+}
+
+// Вернуть прозрачность (экран блокировки снова показан или полностью ушёл) — без анимации
+static void COCRestoreLocks(void) {
+    for (UIView *l in COCLocks.allObjects) {
+        NSNumber *a = [COCLockAlpha objectForKey:l];
+        if (!a) continue;
+        [COCLockAlpha removeObjectForKey:l];
+        [l.layer removeAnimationForKey:@"opacity"];
+        [UIView performWithoutAnimation:^{ l.alpha = a.doubleValue; }];
+    }
 }
 
 // Разбудить привод анимации часов (список уведомлений поменялся / экран показан)
@@ -57,7 +89,16 @@ static void COCInstall(UIView *host) {
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
     [COCClockView registerCoverSheet:self];
+    COCRestoreLocks();
     COCPoke();
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    %orig;
+    COCFadeLocks(animated);
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    COCRestoreLocks();
 }
 %end
 
@@ -139,6 +180,41 @@ static void COCPlaceLock(UIView *lock) {
 }
 %end
 
+#pragma mark - Название оператора в строке состояния
+
+// Слева в строке состояния на экране блокировки пишется название сети («Ростелеком») —
+// оно лезет на замок. Скрываем текстовую подпись в левой части экрана, кроме времени (есть «:»).
+static BOOL COCIsCarrierLabel(UILabel *l) {
+    if (!(COCEnabled() && COCB(@"hideCarrier", YES))) return NO;
+    UIWindow *w = l.window;
+    if (!w || !COCLocks) return NO;
+    NSString *t = l.text;
+    if (t.length == 0 || [t containsString:@":"]) return NO;
+    CGRect r = [l convertRect:l.bounds toView:w];
+    return CGRectGetMidX(r) < w.bounds.size.width * 0.42 && CGRectGetMinY(r) < w.safeAreaInsets.top + 20;
+}
+
+%hook _UIStatusBarStringView
+- (void)layoutSubviews {
+    %orig;
+    if (COCIsCarrierLabel(self)) {
+        [COCCarriers addObject:self];
+        self.alpha = 0;
+    } else if ([COCCarriers containsObject:self]) {
+        [COCCarriers removeObject:self];
+        self.alpha = 1;
+    }
+}
+- (void)setAlpha:(CGFloat)a {
+    if ([COCCarriers containsObject:self] && COCEnabled() && COCB(@"hideCarrier", YES)) a = 0;
+    %orig(a);
+}
+- (void)setText:(NSString *)t {
+    %orig;
+    [self setNeedsLayout];
+}
+%end
+
 #pragma mark - Скрытие штатных часов
 
 // Подменяем layoutSubviews у штатных view времени/даты. Если у класса нет своего
@@ -177,6 +253,7 @@ static void COCPrefsChanged(CFNotificationCenterRef center, void *observer, CFSt
         for (COCClockView *v in COCClocks.allObjects) [v reloadPrefs];
         for (UIView *v in COCHidden.allObjects) [v setNeedsLayout];
         for (UIView *v in COCLocks.allObjects) { COCPlaceLock(v); [v.superview setNeedsLayout]; }
+        for (UIView *v in COCCarriers.allObjects) [v setNeedsLayout];
         for (UIViewController *vc in COCLists.allObjects) {
             SEL s = NSSelectorFromString(@"_updateListViewContentInset");
             if ([vc respondsToSelector:s]) [vc performSelector:s];
@@ -193,6 +270,8 @@ static void COCPrefsChanged(CFNotificationCenterRef center, void *observer, CFSt
         COCHidden = [NSHashTable weakObjectsHashTable];
         COCLists  = [NSHashTable weakObjectsHashTable];
         COCLocks  = [NSHashTable weakObjectsHashTable];
+        COCCarriers = [NSHashTable weakObjectsHashTable];
+        COCLockAlpha = [NSMapTable weakToStrongObjectsMapTable];
 
         %init;
         if (NSClassFromString(@"CSMainPageContentViewController")) {
