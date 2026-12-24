@@ -1589,7 +1589,7 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
         [self addSubview:_panel];
 
         _title = [[UILabel alloc] init];
-        _title.text = @"Экран блокировки · v0.14";
+        _title.text = @"Экран блокировки · v0.15";
         _title.textColor = [UIColor whiteColor];
         _title.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
         [_title sizeToFit];
@@ -1909,7 +1909,7 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
     CGFloat _size, _w, _h, _op, _ox, _oy;
     CGFloat _wOp, _wRad, _wScale, _wTone, _bold, _digitW, _sessDigitW;
     NSInteger _sessStyle;
-    NSMutableDictionary<NSNumber *, NSMutableDictionary *> *_styleSlots;
+    NSMutableDictionary<NSNumber *, NSDictionary *> *_profCache;   // профили вариантов, правленные в этой сессии
     NSString *_txt, *_city, *_worldZone, *_cdTitle, *_cdDate;
     NSMutableSet<NSNumber *> *_wLong;        // типы виджетов в длинном виде
     NSSet<NSNumber *> *_sessLong;
@@ -2122,28 +2122,20 @@ static UIButton *COCPill(NSString *title, UIColor *bg, UIColor *fg) {
 
 - (void)reloadPrefs {
     _enabled  = COCB(@"enabled", YES);
-    _style    = (NSInteger)COCF(@"layout", 1);
+    if (!_editing) _style = (NSInteger)COCF(@"layout", 1);
     _use24    = COCB(@"use24h", YES);
     _colorIdx = (NSInteger)COCF(@"clockColor", 0);
     _duo      = COCB(@"duoTone", YES);
     _boost    = COCF(@"hourBoost", 50);
     _outline  = COCB(@"digitOutline", YES);
     _bold     = COCF(@"digitBold", 45) / 100.0;
-    _digitW   = MAX(0.6, MIN(1.4, COCF(@"digitWidth", 100) / 100.0));
 
     _pT = COCF(@"padTop", 110);
     _pL = COCF(@"padLeft", 24);
     _pB = COCF(@"padBottom", 0);
     _pR = COCF(@"padRight", 24);
 
-    // Размер и положение задаются на экране блокировки (двойной тап по часам); во время правки не трогаем
-    if (!_editing) {
-        _size = COCF(@"size", 100);
-        _w    = COCF(@"width", 100);
-        _h    = COCF(@"height", 100);
-        _ox   = COCF(@"offsetX", 0);
-        _oy   = COCF(@"offsetY", 0);
-    }
+    // Размер, положение, ширина цифр и виджеты — профиль своего варианта часов (loadWidgetList); во время правки не трогаем
     _op   = COCF(@"clockOpacity", 100);
 
     _wEnPref  = COCB(@"widgetsEnabled", YES);
@@ -2191,8 +2183,49 @@ static id COCCopyPref(NSString *key) {
     return CFBridgingRelease(v);
 }
 
-- (void)loadWidgetList {
-    NSArray *list = COCCopyPref(@"widgetList");
+// Профиль варианта часов: свои размер, положение, ширина цифр и виджеты. Лежит в настройке «profiles»
+// {"1": {...}, "2": {...}, "3": {...}}. Если профиля ещё нет — берутся прежние общие значения.
+static NSDictionary *COCProfileDict(NSInteger st) {
+    id all = COCCopyPref(@"profiles");
+    if (![all isKindOfClass:[NSDictionary class]]) return nil;
+    id p = all[[NSString stringWithFormat:@"%ld", (long)st]];
+    return [p isKindOfClass:[NSDictionary class]] ? p : nil;
+}
+
+static double COCProfNum(NSDictionary *p, NSString *key, NSString *legacy, double def) {
+    id v = p[key];
+    if ([v isKindOfClass:[NSNumber class]]) return [v doubleValue];
+    return COCF(legacy, def);
+}
+
+static id COCProfObj(NSDictionary *p, NSString *key, NSString *legacy) {
+    id v = p[key];
+    return v ?: (legacy ? COCCopyPref(legacy) : nil);
+}
+
+- (void)loadWidgetList { [self applyProfile:COCProfileDict(_style)]; }
+
+// Текущее состояние редактируемых настроек как профиль
+- (NSDictionary *)snapshotProfile {
+    NSMutableDictionary *sd = [NSMutableDictionary dictionary];
+    for (NSNumber *k in _wSlots) sd[[k stringValue]] = _wSlots[k];
+    return @{ @"size": @(_size), @"width": @(_w), @"height": @(_h), @"offsetX": @(_ox), @"offsetY": @(_oy),
+              @"digitWidth": @(round(_digitW * 100.0)),
+              @"widgetList": [_wList copy] ?: @[],
+              @"widgetLong": [_wLong allObjects] ?: @[],
+              @"widgetSlots": sd,
+              @"widgetPos": @[ @(_wOff.x), @(_wOff.y) ] };
+}
+
+- (void)applyProfile:(NSDictionary *)prof {
+    _size = COCProfNum(prof, @"size", @"size", 100);
+    _w    = COCProfNum(prof, @"width", @"width", 100);
+    _h    = COCProfNum(prof, @"height", @"height", 100);
+    _ox   = COCProfNum(prof, @"offsetX", @"offsetX", 0);
+    _oy   = COCProfNum(prof, @"offsetY", @"offsetY", 0);
+    _digitW = MAX(0.6, MIN(1.4, COCProfNum(prof, @"digitWidth", @"digitWidth", 100) / 100.0));
+
+    NSArray *list = COCProfObj(prof, @"widgetList", @"widgetList");
     NSMutableArray<NSNumber *> *out = [NSMutableArray array];
     if ([list isKindOfClass:[NSArray class]]) {
         for (id o in list) {
@@ -2209,7 +2242,7 @@ static id COCCopyPref(NSString *key) {
     }
     _wList = out;
 
-    NSDictionary *sd = COCCopyPref(_style == 3 ? @"widgetSlots3" : @"widgetSlots1");
+    NSDictionary *sd = COCProfObj(prof, @"widgetSlots", _style == 3 ? @"widgetSlots3" : @"widgetSlots1");
     _wSlots = [NSMutableDictionary dictionary];
     if ([sd isKindOfClass:[NSDictionary class]]) {
         for (id k in sd) {
@@ -2219,17 +2252,19 @@ static id COCCopyPref(NSString *key) {
         }
     }
 
-    NSArray *lg = COCCopyPref(@"widgetLong");
+    NSArray *lg = COCProfObj(prof, @"widgetLong", @"widgetLong");
     _wLong = [NSMutableSet set];
     if ([lg isKindOfClass:[NSArray class]]) {
         for (id o in lg) if ([o isKindOfClass:[NSNumber class]]) [_wLong addObject:@([o integerValue])];
     }
 
-    NSArray *pos = COCCopyPref(@"widgetPos");
+    NSArray *pos = COCProfObj(prof, @"widgetPos", @"widgetPos");
     _wOff = CGPointZero;
     if ([pos isKindOfClass:[NSArray class]] && pos.count == 2) {
         _wOff = CGPointMake([pos[0] doubleValue], [pos[1] doubleValue]);
     }
+    _hoursV.widthScale = _digitW;
+    _minsV.widthScale = _digitW;
 }
 
 // ---- Ячейки виджетов ------------------------------------------------------------------
@@ -2780,7 +2815,7 @@ static void COCSetPref(NSString *key, double v) { COCSetPrefObj(key, @(v)); }
     _sessOff = _wOff;
     _sessStyle = _style;
     _sessDigitW = _digitW;
-    _styleSlots = [NSMutableDictionary dictionary];
+    _profCache = [NSMutableDictionary dictionary];
     [self rebuildCards];            // в редакторе виджеты видны, даже если выключены в настройках
     [self setKeepAwake:YES];
 
@@ -2799,23 +2834,13 @@ static void COCSetPref(NSString *key, double v) { COCSetPrefObj(key, @(v)); }
 - (void)endEditingSave:(BOOL)save {
     if (!_editing) return;
     if (save) {
-        COCSetPref(@"size", _size);
-        COCSetPref(@"width", _w);
-        COCSetPref(@"height", _h);
-        COCSetPref(@"offsetX", _ox);
-        COCSetPref(@"offsetY", _oy);
-        COCSetPrefObj(@"widgetList", [_wList copy]);
-        COCSetPrefObj(@"widgetLong", [_wLong allObjects] ?: @[]);
-        if (_style != 2) _styleSlots[@(_style)] = [_wSlots mutableCopy];
-        for (NSNumber *st in _styleSlots) {
-            NSMutableDictionary *sd = [NSMutableDictionary dictionary];
-            NSDictionary *src = _styleSlots[st];
-            for (NSNumber *k in src) sd[[k stringValue]] = src[k];
-            COCSetPrefObj(st.integerValue == 3 ? @"widgetSlots3" : @"widgetSlots1", sd);
-        }
+        // Каждый вариант часов хранит свой профиль: размер, положение, ширину цифр и виджеты
+        _profCache[@(_style)] = [self snapshotProfile];
+        id oldAll = COCCopyPref(@"profiles");
+        NSMutableDictionary *all = [oldAll isKindOfClass:[NSDictionary class]] ? [oldAll mutableCopy] : [NSMutableDictionary dictionary];
+        for (NSNumber *st in _profCache) all[[st stringValue]] = _profCache[st];
+        COCSetPrefObj(@"profiles", all);
         COCSetPref(@"layout", (double)_style);
-        COCSetPref(@"digitWidth", round(_digitW * 100.0));
-        COCSetPrefObj(@"widgetPos", @[ @(_wOff.x), @(_wOff.y) ]);
         if (!_wEnPref && _wList.count > 0) {
             _wEnPref = YES;
             COCSetPrefObj(@"widgetsEnabled", @YES);
@@ -2831,7 +2856,7 @@ static void COCSetPref(NSString *key, double v) { COCSetPrefObj(key, @(v)); }
         _digitW = _sessDigitW;
         [self updateColors];
     }
-    _styleSlots = nil;
+    _profCache = nil;
     _editing = NO;
     [self applyDepthMasks];
     [self setKeepAwake:NO];
@@ -2916,23 +2941,9 @@ static void COCSetPref(NSString *key, double v) { COCSetPrefObj(key, @(v)); }
 // текущие запоминаем, для нового берём то, что уже правили в этой сессии, иначе — сохранённое.
 - (void)editorSetStyle:(NSInteger)st {
     if (st < 1 || st > 3 || st == _style || !_editing) return;
-    if (_style != 2) _styleSlots[@(_style)] = [_wSlots mutableCopy];
+    _profCache[@(_style)] = [self snapshotProfile];       // что наделали в этом варианте — остаётся за ним
     _style = st;
-    NSMutableDictionary<NSNumber *, NSNumber *> *ns = [NSMutableDictionary dictionary];
-    NSDictionary *cached = _styleSlots[@(st)];
-    if (cached) {
-        [ns addEntriesFromDictionary:cached];
-    } else if (st != 2) {
-        NSDictionary *sd = COCCopyPref(st == 3 ? @"widgetSlots3" : @"widgetSlots1");
-        if ([sd isKindOfClass:[NSDictionary class]]) {
-            for (id k in sd) {
-                id v = sd[k];
-                if ([k isKindOfClass:[NSString class]] && [v isKindOfClass:[NSNumber class]])
-                    ns[@([k integerValue])] = @([v integerValue]);
-            }
-        }
-    }
-    _wSlots = ns;
+    [self applyProfile:_profCache[@(st)] ?: COCProfileDict(st)];
     [self rebuildCards];
     [self setNeedsLayout];
     [self layoutIfNeeded];
