@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 #import "Prefs.h"
 #import "COCClockView.h"
@@ -28,18 +29,31 @@ static BOOL COCEnabled(void) {
 
 
 // ---- Замок при разблокировке ---------------------------------------------------------
-// Замок перенесён в строку состояния и больше не уходит вместе со штатной анимацией (висел на рабочем
-// столе и пропадал рывком). Поэтому при уходе экрана блокировки гасим его сами: плавно и быстро.
+// Замок — тот же штатный вид, мы его только двигаем; его анимацию (открылся замок и т. д.) не трогаем.
+// Единственное, что делаем сами: когда экран блокировки УЖЕ разблокирован и уходит, плавно гасим замок вместе
+// с ним, чтобы он не висел над рабочим столом. Пока устройство заблокировано (в том числе сразу после
+// Face ID, до свайпа) замок не трогаем вообще.
 static NSMapTable *COCLockAlpha;   // замок -> его прозрачность до нашего затухания
+
+static BOOL COCDeviceUILocked(void) {
+    Class c = NSClassFromString(@"SBLockScreenManager");
+    id m = [c respondsToSelector:@selector(sharedInstance)] ? [c performSelector:@selector(sharedInstance)] : nil;
+    if (m && [m respondsToSelector:@selector(isUILocked)]) {
+        BOOL (*f)(id, SEL) = (BOOL (*)(id, SEL))objc_msgSend;
+        return f(m, @selector(isUILocked));
+    }
+    return YES;    // не уверены — не вмешиваемся
+}
 
 static void COCFadeLocks(BOOL animated) {
     if (!(COCEnabled() && COCB(@"lockInStatusBar", YES))) return;
+    if (COCDeviceUILocked()) return;
     for (UIView *l in COCLocks.allObjects) {
-        if (!l.window) continue;
+        if (!l.window || l.alpha < 0.05) continue;
         if (![COCLockAlpha objectForKey:l]) [COCLockAlpha setObject:@(l.alpha) forKey:l];
         if (!animated) { l.alpha = 0; continue; }
-        [UIView animateWithDuration:0.18 delay:0
-                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+        [UIView animateWithDuration:0.3 delay:0
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut
                          animations:^{ l.alpha = 0; } completion:nil];
     }
 }
